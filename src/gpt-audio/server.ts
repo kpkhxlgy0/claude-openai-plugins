@@ -17,10 +17,15 @@ import { z } from "zod";
 import { WorkspaceRootRegistry } from "../shared/files/workspace-roots.ts";
 import { formatUntrustedInlineData } from "../shared/untrusted-text.ts";
 import { AppError, ERROR_CODES, toErrorResult } from "./errors.ts";
+import { MAX_SEED } from "./limits.ts";
 import { createSafeLogger, type SafeLogger } from "./logger.ts";
 import {
+  DESCRIPTION_MAX_CODE_POINTS,
   fetchAudioResultSchema,
   generateAudioSchema,
+  MAX_SECONDS,
+  MIN_SECONDS,
+  SECONDS_STEP,
   statusSchema,
 } from "./schemas.ts";
 import { fetchAudioResult } from "./tools/fetch.ts";
@@ -114,40 +119,33 @@ type AdvertisedAudio =
   | z.output<typeof failureOutputSchema>;
 type AdvertisedStatus = z.output<typeof statusOutputSchema>;
 
-/**
- * A rule that JSON Schema cannot express, in the words with which the input schema
- * refuses `example`. This way, no limit is written down twice.
- */
-function ruleBrokenBy(schema: z.ZodType, example: unknown): string {
-  const issue = schema.safeParse(example).error?.issues[0];
-  if (issue === undefined) throw new Error("The example breaks no rule");
-  return issue.message;
-}
-
-function rangeOf({ minValue, maxValue }: z.ZodNumber): string {
-  return `from ${minValue} to ${maxValue}`;
-}
-
-const { shape } = generateAudioSchema;
-
 const OUTPUT_RULES =
   "output_path, if given, must end in .wav, lie inside a workspace root and not exist yet; workspace_root is only needed if there are several.";
+
+const RECENT_RUNS_RULES = [
+  "A run that get_status lists in recent_runs with recoverable true can be fetched with its task_id through fetch_audio_result, which does not generate the sound again.",
+  "If get_status reports journal_readable false, its empty recent_runs does not mean that nothing ran.",
+].join(" ");
 
 const STATUS_DESCRIPTION = [
   "Report how Codex is set up, the workspace roots and what the last runs did.",
   "Generates nothing and starts no Codex run, so it costs no quota.",
   "In recent_runs, the outcome unknown means that the run is still going or was interrupted, and generation_calls null or unknown means that it may have spent quota.",
+  RECENT_RUNS_RULES,
 ].join(" ");
 
 const GENERATE_DESCRIPTION = [
   "Have Codex generate one sound with the Sound tool of the user's ChatGPT plan and save it as a new WAV file.",
-  "Every call makes exactly one generation and spends the user's quota for it, so get the user's consent to this particular call first.",
+  "Every call asks for exactly one generation, which spends the user's quota, so get the user's consent to this particular call first.",
   "Never repeat a call because it failed or was interrupted.",
+  "In the result, generation_calls says what the call has spent: 0 means that nothing was generated; 1 means that one generation was made and has been charged, whether or not a file was saved; more than 1 means that quota may have been spent more than once; null or unknown means that it is not known how much was spent.",
+  "Tell the user this value as it is, and never turn null or unknown into 0.",
   "On failure, read generation_calls, task_id and recoverable in the result: if recoverable is true, use fetch_audio_result with that task_id instead of generating again.",
   "After an interrupted call, use get_status to see what the run did.",
-  `Input: ${ruleBrokenBy(shape.description, "x".repeat(100_000))};`,
-  `${ruleBrokenBy(shape.seconds, 0.15)}, ${rangeOf(shape.seconds)};`,
-  `seed, if given, must be an integer ${rangeOf(shape.seed.unwrap())};`,
+  `Input: description must have at most ${DESCRIPTION_MAX_CODE_POINTS} characters and`,
+  "must not contain control characters (U+0000 to U+001F and U+007F to U+009F) other than line feeds, so no tabs or carriage returns;",
+  `seconds must be a multiple of ${SECONDS_STEP} from ${MIN_SECONDS} to ${MAX_SECONDS};`,
+  `seed, if given, must be an integer from 0 to ${MAX_SEED};`,
   OUTPUT_RULES,
 ].join(" ");
 
@@ -155,6 +153,7 @@ const FETCH_DESCRIPTION = [
   "Save the sound of an earlier generation as a new WAV file without generating it again, for example because its download failed.",
   "Accepts only the task_id of a sound that generate_audio of this plugin has generated.",
   "Spends no Sound generation, but starts one Codex run.",
+  RECENT_RUNS_RULES,
   `Input: ${OUTPUT_RULES}`,
 ].join(" ");
 

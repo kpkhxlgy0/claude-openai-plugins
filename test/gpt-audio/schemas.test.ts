@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DESCRIPTION_MAX_CODE_POINTS,
   fetchAudioResultSchema,
   generateAudioSchema,
+  MAX_SECONDS,
+  MIN_SECONDS,
+  SECONDS_STEP,
   statusSchema,
 } from "../../src/gpt-audio/schemas.ts";
 
@@ -64,6 +68,22 @@ test("seconds rejects values out of range, finer than a tenth, or not numbers", 
   ]) {
     assert.equal(acceptsGenerate({ ...base, seconds }), false, String(seconds));
   }
+});
+
+test("the exported limits are the ones that the schema applies", () => {
+  for (const [seconds, accepted] of [
+    [MIN_SECONDS, true],
+    [MIN_SECONDS - SECONDS_STEP, false],
+    [MIN_SECONDS + SECONDS_STEP, true],
+    [MIN_SECONDS + SECONDS_STEP / 2, false],
+    [MAX_SECONDS, true],
+    [MAX_SECONDS + SECONDS_STEP, false],
+  ] as const) {
+    assert.equal(acceptsGenerate({ ...base, seconds }), accepted, `${seconds}`);
+  }
+  const longest = "a".repeat(DESCRIPTION_MAX_CODE_POINTS);
+  assert.equal(acceptsGenerate({ ...base, description: longest }), true);
+  assert.equal(acceptsGenerate({ ...base, description: `${longest}a` }), false);
 });
 
 test("description length is counted in code points", () => {

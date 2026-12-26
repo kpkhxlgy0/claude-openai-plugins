@@ -109,7 +109,7 @@ export interface ServerProcess {
   ): Promise<Record<string, unknown>>;
   notify(method: string): void;
   /** As if the server had received this signal twice in a row. */
-  signal(name: "SIGINT" | "SIGTERM"): void;
+  signal(name: "SIGINT" | "SIGTERM" | "SIGHUP"): void;
   readRecord(): Promise<FakeCodexRecord>;
   readJournal(): Promise<Array<Record<string, unknown>>>;
   /** Resolves when the server has ended by itself. */
@@ -132,6 +132,14 @@ async function withinLimit<T>(
   }
 }
 
+export interface ServerProcessOptions {
+  /**
+   * Closes the reading end of standard error before the server can have written
+   * anything, so that every write to its log fails.
+   */
+  readonly closeLog?: boolean;
+}
+
 /**
  * Starts the real entry point in a process of its own, which knows no other Codex
  * than the fake. The plan must not let a run get to its download, which is real.
@@ -140,12 +148,13 @@ export async function withServerProcess(
   exec: NonNullable<FakeCodexPlan["exec"]>,
   settings: NodeJS.ProcessEnv,
   run: (server: ServerProcess) => Promise<void>,
+  options: ServerProcessOptions = {},
 ): Promise<void> {
   const base = await realpath(
     await mkdtemp(path.join(tmpdir(), "gpt-audio-test-")),
   );
   try {
-    await runServerProcess(base, exec, settings, run);
+    await runServerProcess(base, exec, settings, run, options);
   } finally {
     await rm(base, { recursive: true, force: true, maxRetries: 10 });
   }
@@ -156,6 +165,7 @@ async function runServerProcess(
   exec: NonNullable<FakeCodexPlan["exec"]>,
   settings: NodeJS.ProcessEnv,
   run: (server: ServerProcess) => Promise<void>,
+  { closeLog = false }: ServerProcessOptions,
 ): Promise<void> {
   const workspace = path.join(base, "workspace");
   const data = path.join(base, "data");
@@ -204,6 +214,7 @@ async function runServerProcess(
   let log = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk: string) => (log += chunk));
+  if (closeLog) child.stderr.destroy();
 
   const output: string[] = [];
   const waiting = new Map<unknown, (result: Record<string, unknown>) => void>();

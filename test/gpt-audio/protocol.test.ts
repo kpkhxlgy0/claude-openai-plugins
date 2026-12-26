@@ -32,7 +32,12 @@ import {
 import { createSafeLogger } from "../../src/gpt-audio/logger.ts";
 import { createProcessToolContext } from "../../src/gpt-audio/process-context.ts";
 import { RunJournal } from "../../src/gpt-audio/runs/journal.ts";
-import { generateAudioSchema } from "../../src/gpt-audio/schemas.ts";
+import {
+  DESCRIPTION_MAX_CODE_POINTS,
+  MAX_SECONDS,
+  MIN_SECONDS,
+  SECONDS_STEP,
+} from "../../src/gpt-audio/schemas.ts";
 import { createAudioServer, RunningCalls } from "../../src/gpt-audio/server.ts";
 import type {
   AudioFailureOutput,
@@ -347,23 +352,6 @@ test("tools/list shows the three tools", async () => {
   });
 });
 
-/** The longest description that the schema accepts. */
-function longestDescription(): number {
-  const { description } = generateAudioSchema.shape;
-  let accepted = 1;
-  let refused = 1_000_000;
-  while (refused - accepted > 1) {
-    const length = Math.floor((accepted + refused) / 2);
-    // Two UTF-16 units each: what counts are code points.
-    if (description.safeParse("\u{1F600}".repeat(length)).success) {
-      accepted = length;
-    } else {
-      refused = length;
-    }
-  }
-  return accepted;
-}
-
 test("the descriptions tell a model what a call costs and what it may ask for", async () => {
   await withSession({}, async ({ client }) => {
     const { tools } = await client.listTools();
@@ -373,16 +361,18 @@ test("the descriptions tell a model what a call costs and what it may ask for", 
     const fetch = describe("fetch_audio_result");
     const status = describe("get_status");
 
-    const { seconds } = generateAudioSchema.shape;
-    const steps = [0.001, 0.01, 0.1, 1];
-    const step = steps.find((size) => seconds.safeParse(1 + size).success);
-    for (const limit of [
-      `at most ${longestDescription()} characters`,
-      `multiple of ${step}`,
-      `from ${seconds.minValue} to ${seconds.maxValue}`,
-      `from 0 to ${MAX_SEED}`,
+    // Today's values, so that nobody changes what a model is told unawares.
+    assert.deepEqual(
+      [MIN_SECONDS, MAX_SECONDS, SECONDS_STEP, DESCRIPTION_MAX_CODE_POINTS],
+      [0.1, 180, 0.1, 2000],
+    );
+    for (const rule of [
+      `description must have at most ${DESCRIPTION_MAX_CODE_POINTS} characters`,
+      "must not contain control characters (U+0000 to U+001F and U+007F to U+009F) other than line feeds, so no tabs or carriage returns;",
+      `seconds must be a multiple of ${SECONDS_STEP} from ${MIN_SECONDS} to ${MAX_SECONDS};`,
+      `seed, if given, must be an integer from 0 to ${MAX_SEED};`,
     ]) {
-      assert.ok(generate.includes(limit), limit);
+      assert.ok(generate.includes(rule), rule);
     }
     for (const description of [generate, fetch]) {
       assert.match(description, /output_path.*\.wav.*workspace root.*not exist/);
@@ -397,6 +387,12 @@ test("the descriptions tell a model what a call costs and what it may ask for", 
     }
     assert.match(generate, /recoverable is true.*fetch_audio_result/);
     assert.match(generate, /interrupted.*get_status/);
+    for (const sentence of [
+      "In the result, generation_calls says what the call has spent: 0 means that nothing was generated; 1 means that one generation was made and has been charged, whether or not a file was saved; more than 1 means that quota may have been spent more than once; null or unknown means that it is not known how much was spent.",
+      "Tell the user this value as it is, and never turn null or unknown into 0.",
+    ]) {
+      assert.ok(generate.includes(sentence), sentence);
+    }
 
     assert.match(fetch, /without generating/i);
     assert.match(fetch, /only.*task_id.*generate_audio/i);
@@ -404,6 +400,15 @@ test("the descriptions tell a model what a call costs and what it may ask for", 
 
     assert.match(status, /generates nothing/i);
     assert.match(status, /starts no Codex run/);
+
+    for (const description of [status, fetch]) {
+      for (const sentence of [
+        "A run that get_status lists in recent_runs with recoverable true can be fetched with its task_id through fetch_audio_result, which does not generate the sound again.",
+        "If get_status reports journal_readable false, its empty recent_runs does not mean that nothing ran.",
+      ]) {
+        assert.ok(description.includes(sentence), sentence);
+      }
+    }
   });
 });
 
@@ -1102,7 +1107,7 @@ test("the process stops Codex before it ends", async (t) => {
       code: 0,
       logged: [],
     },
-    ...(["SIGINT", "SIGTERM"] as const).map((name) => ({
+    ...(["SIGINT", "SIGTERM", "SIGHUP"] as const).map((name) => ({
       name: `on ${name}, even if it is sent again`,
       end: ({ signal }: ServerProcess) => signal(name),
       code: 0,
@@ -1221,4 +1226,28 @@ test("the process serves whatever its settings are and whatever it is sent", asy
       assert.equal((JSON.parse(line) as Json)["jsonrpc"], "2.0");
     }
   });
+});
+
+test("the process starts even if nobody reads its log", async () => {
+  // The invalid setting makes it write to the log before anything else.
+  const settings = { GPT_AUDIO_PLUGIN_DATA: "relative-data" };
+  await withServerProcess(
+    {},
+    settings,
+    async (server) => {
+      await initialize(server);
+      const { structuredContent } = await server.request("tools/call", {
+        name: "get_status",
+      });
+      const status = structuredContent as unknown as StatusOutput;
+      assert.equal(status.codex_found, true);
+      assert.deepEqual(status.invalid_settings, ["GPT_AUDIO_PLUGIN_DATA"]);
+      assert.deepEqual(status.workspace_roots, [server.workspace]);
+      assert.equal(server.readLog(), "");
+
+      server.child.stdin.end();
+      assert.deepEqual(await server.waitForEnd(), { code: 0, signal: null });
+    },
+    { closeLog: true },
+  );
 });

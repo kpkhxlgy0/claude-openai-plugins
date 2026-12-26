@@ -1,9 +1,15 @@
 import { z } from "zod";
 import { MAX_SEED, TASK_ID_PATTERN } from "./limits.ts";
 
-const DESCRIPTION_MAX_CODE_POINTS = 2000;
-const MIN_SECONDS = 0.1;
-const MAX_SECONDS = 180;
+// The server states these limits in the tool descriptions, too.
+export const DESCRIPTION_MAX_CODE_POINTS = 2000;
+export const MIN_SECONDS = 0.1;
+export const MAX_SECONDS = 180;
+export const SECONDS_STEP = 0.1;
+
+// A whole number, unlike the step: only a division by it gives the double that is
+// closest to each step, such as 0.3 instead of 0.30000000000000004.
+const STEPS_PER_SECOND = Math.round(1 / SECONDS_STEP);
 const SECONDS_STEP_TOLERANCE = 1e-9;
 const OUTPUT_PATH_MAX = 1024;
 const WORKSPACE_ROOT_MAX = 4096;
@@ -43,17 +49,21 @@ const descriptionSchema = z
     error: "description must not contain control characters other than line feeds",
   });
 
-function isWholeTenths(seconds: number): boolean {
-  const tenths = seconds * 10;
-  return Math.abs(tenths - Math.round(tenths)) <= SECONDS_STEP_TOLERANCE;
+function isWholeSteps(seconds: number): boolean {
+  const steps = seconds * STEPS_PER_SECOND;
+  return Math.abs(steps - Math.round(steps)) <= SECONDS_STEP_TOLERANCE;
 }
 
 const secondsSchema = z
   .number()
   .min(MIN_SECONDS)
   .max(MAX_SECONDS)
-  .refine(isWholeTenths, { error: "seconds must be a multiple of 0.1" })
-  .overwrite((seconds) => Math.round(seconds * 10) / 10);
+  .refine(isWholeSteps, {
+    error: `seconds must be a multiple of ${SECONDS_STEP}`,
+  })
+  .overwrite(
+    (seconds) => Math.round(seconds * STEPS_PER_SECOND) / STEPS_PER_SECOND,
+  );
 
 const outputFields = {
   output_path: z.string().min(1).max(OUTPUT_PATH_MAX).exactOptional(),

@@ -11,9 +11,17 @@ const SERVER_VERSION = "0.1.0";
 /** Enough to kill the process tree of a Codex run and to record how it ended. */
 const SHUTDOWN_LIMIT_MS = 10_000;
 
+/** SIGHUP is sent when the terminal is closed. */
+const END_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
 const logger = createSafeLogger();
 
 async function main(): Promise<void> {
+  // Before anything is logged: unhandled, a failed write would end this process.
+  process.stderr.on("error", () => {
+    // Nobody reads the log, which is no reason to stop.
+  });
+
   const config = loadEnvironment(process.env);
   for (const _setting of config.invalid) {
     logger.log("server_error", { phase: "startup", code: "CONFIG_INVALID" });
@@ -63,8 +71,7 @@ async function main(): Promise<void> {
       // Until then, signals stay handled: a client that ends its servers first
       // closes their input and sends a signal soon after.
       await runningCalls.settled(SHUTDOWN_LIMIT_MS);
-      process.off("SIGINT", onEnd);
-      process.off("SIGTERM", onEnd);
+      for (const signal of END_SIGNALS) process.off(signal, onEnd);
     })();
     return shutdownPromise;
   };
@@ -75,8 +82,7 @@ async function main(): Promise<void> {
     logger.log("server_error", { phase: "transport", code: "INTERNAL_ERROR" });
   };
 
-  process.on("SIGINT", onEnd);
-  process.on("SIGTERM", onEnd);
+  for (const signal of END_SIGNALS) process.on(signal, onEnd);
   process.stdin.once("end", onEnd);
   // Called for a message that cannot be read, too, which must not end a paid run.
   transport.onerror = logTransportError;
@@ -86,9 +92,6 @@ async function main(): Promise<void> {
   process.stdout.on("error", () => {
     logTransportError();
     void shutdown(1);
-  });
-  process.stderr.on("error", () => {
-    // Nobody reads the log any more, which is no reason to stop.
   });
   transport.onclose = () => {
     logger.log("server_close", { phase: "shutdown" });
