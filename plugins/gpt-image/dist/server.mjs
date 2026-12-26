@@ -45793,21 +45793,6 @@ function formatUntrustedInlineData(value) {
 import path7 from "node:path";
 import { setTimeout as scheduleTimeout3 } from "node:timers";
 
-// src/gpt-image/files/atomic-output.ts
-import { randomBytes } from "node:crypto";
-import {
-  link,
-  lstat,
-  mkdir as mkdir2,
-  open as open3,
-  readFile as readFile3,
-  realpath as realpath3,
-  rm as rm2
-} from "node:fs/promises";
-import { setTimeout as scheduleTimeout2 } from "node:timers";
-import { setTimeout as delay } from "node:timers/promises";
-import path4 from "node:path";
-
 // src/gpt-image/images/detect-format.ts
 var JPEG_SIGNATURE = [255, 216, 255];
 var GIF_SIGNATURES = ["GIF87a", "GIF89a"];
@@ -46694,7 +46679,20 @@ function decodeStrictBase64(value, maxBytes) {
   return decoded;
 }
 
-// src/gpt-image/files/atomic-output.ts
+// src/shared/files/atomic-publish.ts
+import { randomBytes } from "node:crypto";
+import {
+  link,
+  lstat,
+  mkdir as mkdir2,
+  open as open3,
+  readFile as readFile3,
+  realpath as realpath3,
+  rm as rm2
+} from "node:fs/promises";
+import { setTimeout as scheduleTimeout2 } from "node:timers";
+import { setTimeout as delay } from "node:timers/promises";
+import path4 from "node:path";
 var TEMP_NAME_ATTEMPTS = 16;
 var TEMP_REMOVE_ATTEMPTS = 3;
 var TEMP_REMOVE_RETRY_DELAY_MS = 25;
@@ -46715,20 +46713,16 @@ var nodePublicationOperations = {
   }
 };
 function pathFailure(message, cause) {
-  return new AppError2(
+  return new AppError(
     "PATH_OUTSIDE_WORKSPACE",
     message,
     cause === void 0 ? void 0 : { cause }
   );
 }
-function assertOutputExtension(output, format) {
+function assertOutputExtension(output, allowed, message) {
   const extension = path4.extname(output.absolutePath).toLowerCase();
-  const matches = format === "png" && extension === ".png" || format === "webp" && extension === ".webp" || format === "jpeg" && (extension === ".jpeg" || extension === ".jpg") || format === "gif" && extension === ".gif" || format === "svg" && extension === ".svg";
-  if (!matches) {
-    throw new AppError2(
-      "INVALID_INPUT",
-      "Output filename extension must match the requested image format"
-    );
+  if (!allowed.includes(extension)) {
+    throw new AppError("INVALID_INPUT", message);
   }
 }
 async function inspectCanonicalDirectory(directoryPath, rootCanonicalPath) {
@@ -46741,7 +46735,7 @@ async function inspectCanonicalDirectory(directoryPath, rootCanonicalPath) {
     }
     canonicalPath = await realpath3(directoryPath);
   } catch (error51) {
-    if (error51 instanceof AppError2) {
+    if (error51 instanceof AppError) {
       throw error51;
     }
     throw pathFailure("Output parent directory could not be resolved safely", error51);
@@ -46807,10 +46801,10 @@ async function recheckCanonicalParent(output, canonicalParent) {
     throw pathFailure("Output parent changed during publication");
   }
 }
-async function createExclusiveTemp(parentPath) {
+async function createExclusiveTemp(parentPath, tempPrefix) {
   for (let attempt = 0; attempt < TEMP_NAME_ATTEMPTS; attempt += 1) {
     const suffix = randomBytes(12).toString("hex");
-    const tempPath = path4.join(parentPath, `.gpt-image-${suffix}.tmp`);
+    const tempPath = path4.join(parentPath, `${tempPrefix}${suffix}.tmp`);
     try {
       return {
         handle: await open3(tempPath, "wx", 384),
@@ -46820,25 +46814,25 @@ async function createExclusiveTemp(parentPath) {
       if (error51.code === "EEXIST") {
         continue;
       }
-      throw new AppError2(
+      throw new AppError(
         "INTERNAL_ERROR",
         "Temporary output file could not be created",
         { cause: error51 }
       );
     }
   }
-  throw new AppError2(
+  throw new AppError(
     "INTERNAL_ERROR",
     "A unique temporary output file could not be created"
   );
 }
-async function createFlushedTemp(operations, parentPath, bytes) {
-  const { handle, tempPath } = await createExclusiveTemp(parentPath);
+async function createFlushedTemp(operations, parentPath, tempPrefix, bytes) {
+  const { handle, tempPath } = await createExclusiveTemp(parentPath, tempPrefix);
   let failure;
   try {
     await operations.writeAndFlushTemporary(handle, bytes);
   } catch (error51) {
-    failure = new AppError2(
+    failure = new AppError(
       "INTERNAL_ERROR",
       "Temporary output file could not be written safely",
       { cause: error51 }
@@ -46852,35 +46846,18 @@ async function createFlushedTemp(operations, parentPath, bytes) {
   }
   return tempPath;
 }
-async function validateProviderSnapshot(tempPath, format) {
+async function validateStoredTemp(tempPath, validateStored) {
   let storedBytes;
   try {
     storedBytes = await readFile3(tempPath);
   } catch (error51) {
-    throw new AppError2(
+    throw new AppError(
       "INTERNAL_ERROR",
       "Temporary output file could not be read for validation",
       { cause: error51 }
     );
   }
-  try {
-    return await inspectOutputImage(storedBytes, format);
-  } catch (error51) {
-    if (error51 instanceof AppError2 && error51.code === "INPUT_FILE_INVALID") {
-      const detected = detectOutputImageFormat(storedBytes);
-      if (detected !== void 0 && detected !== format) {
-        throw new AppError2(
-          "INVALID_PROVIDER_RESPONSE",
-          `Provider returned ${detected} output, but ${format} was requested`
-        );
-      }
-      throw new AppError2(
-        "INVALID_PROVIDER_RESPONSE",
-        "Provider image payload failed validation"
-      );
-    }
-    throw error51;
-  }
+  return await validateStored(storedBytes);
 }
 async function assertDestinationAbsent(finalPath) {
   try {
@@ -46889,22 +46866,22 @@ async function assertDestinationAbsent(finalPath) {
     if (error51.code === "ENOENT") {
       return;
     }
-    throw new AppError2(
+    throw new AppError(
       "INTERNAL_ERROR",
       "Output destination could not be checked safely",
       { cause: error51 }
     );
   }
-  throw new AppError2("OUTPUT_EXISTS", "Output path already exists");
+  throw new AppError("OUTPUT_EXISTS", "Output path already exists");
 }
 async function publishHardLink(operations, tempPath, finalPath) {
   try {
     await operations.createPublicationLink(tempPath, finalPath);
   } catch (error51) {
     if (error51.code === "EEXIST") {
-      throw new AppError2("OUTPUT_EXISTS", "Output path already exists");
+      throw new AppError("OUTPUT_EXISTS", "Output path already exists");
     }
-    throw new AppError2(
+    throw new AppError(
       "INTERNAL_ERROR",
       "Output file could not be published",
       { cause: error51 }
@@ -46924,16 +46901,13 @@ async function removeTemporaryWithRetries(operations, tempPath) {
       }
     }
   }
-  throw new AppError2(
+  throw new AppError(
     "INTERNAL_ERROR",
     "Temporary output file could not be removed safely",
     { cause: lastError }
   );
 }
-async function publishOutputWithOperations(options, operations) {
-  options.signal?.throwIfAborted();
-  assertOutputExtension(options.output, options.format);
-  const bytes = decodeStrictBase64(options.base64, MAX_IMAGE_BYTES);
+async function publishBytes(options, operations) {
   options.signal?.throwIfAborted();
   const canonicalParent = await canonicalOutputParent(options.output);
   options.signal?.throwIfAborted();
@@ -46952,10 +46926,11 @@ async function publishOutputWithOperations(options, operations) {
     tempPath = await createFlushedTemp(
       operations,
       canonicalParent,
-      bytes
+      options.tempPrefix,
+      options.bytes
     );
     options.signal?.throwIfAborted();
-    const info = await validateProviderSnapshot(tempPath, options.format);
+    const info = await validateStoredTemp(tempPath, options.validateStored);
     options.signal?.throwIfAborted();
     await recheckCanonicalParent(options.output, canonicalParent);
     options.signal?.throwIfAborted();
@@ -46966,7 +46941,7 @@ async function publishOutputWithOperations(options, operations) {
       absolutePath: finalPath,
       filename,
       info,
-      sizeBytes: bytes.length,
+      sizeBytes: options.bytes.length,
       warnings: []
     };
   } finally {
@@ -46988,7 +46963,7 @@ async function publishOutputWithOperations(options, operations) {
     }
   }
   if (published === void 0) {
-    throw new AppError2("INTERNAL_ERROR", "Output publication did not complete");
+    throw new AppError("INTERNAL_ERROR", "Output publication did not complete");
   }
   if (cleanupPending) {
     return {
@@ -46998,11 +46973,66 @@ async function publishOutputWithOperations(options, operations) {
   }
   return published;
 }
-function createOutputPublisher(overrides = {}) {
-  const operations = {
+function resolvePublicationOperations(overrides = {}) {
+  return {
     ...nodePublicationOperations,
     ...overrides
   };
+}
+
+// src/gpt-image/files/atomic-output.ts
+var TEMP_PREFIX = ".gpt-image-";
+var OUTPUT_EXTENSIONS = {
+  png: [".png"],
+  webp: [".webp"],
+  jpeg: [".jpeg", ".jpg"],
+  gif: [".gif"],
+  svg: [".svg"]
+};
+function allowedExtensions(format) {
+  return Object.hasOwn(OUTPUT_EXTENSIONS, format) ? OUTPUT_EXTENSIONS[format] : [];
+}
+async function inspectProviderSnapshot(storedBytes, format) {
+  try {
+    return await inspectOutputImage(storedBytes, format);
+  } catch (error51) {
+    if (error51 instanceof AppError2 && error51.code === "INPUT_FILE_INVALID") {
+      const detected = detectOutputImageFormat(storedBytes);
+      if (detected !== void 0 && detected !== format) {
+        throw new AppError2(
+          "INVALID_PROVIDER_RESPONSE",
+          `Provider returned ${detected} output, but ${format} was requested`
+        );
+      }
+      throw new AppError2(
+        "INVALID_PROVIDER_RESPONSE",
+        "Provider image payload failed validation"
+      );
+    }
+    throw error51;
+  }
+}
+async function publishOutputWithOperations(options, operations) {
+  options.signal?.throwIfAborted();
+  assertOutputExtension(
+    options.output,
+    allowedExtensions(options.format),
+    "Output filename extension must match the requested image format"
+  );
+  const bytes = decodeStrictBase64(options.base64, MAX_IMAGE_BYTES);
+  return publishBytes(
+    {
+      output: options.output,
+      bytes,
+      tempPrefix: TEMP_PREFIX,
+      validateStored: (stored) => inspectProviderSnapshot(stored, options.format),
+      ...options.signal === void 0 ? {} : { signal: options.signal }
+    },
+    operations
+  );
+}
+function createOutputPublisher(overrides = {}) {
+  const operations = resolvePublicationOperations(overrides);
   return (options) => publishOutputWithOperations(options, operations);
 }
 var publishOutput = createOutputPublisher();
