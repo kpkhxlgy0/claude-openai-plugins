@@ -251,6 +251,22 @@ await import("./actual-server.mjs");
   });
 }
 
+// Claude Code skips MCP health checks in untrusted folders. It looks projects
+// up by forward-slash path, so a native Windows path would not match.
+async function trustWorkspace(
+  configRoot: string,
+  workspaceRoot: string,
+): Promise<void> {
+  const projectKey = workspaceRoot.replaceAll(path.sep, "/");
+  const config = {
+    projects: { [projectKey]: { hasTrustDialogAccepted: true } },
+  };
+  await writeFile(
+    path.join(configRoot, ".claude.json"),
+    `${JSON.stringify(config, null, 2)}\n`,
+  );
+}
+
 function reportsConnected(output: string): boolean {
   const statuses = output
     .split(/\r?\n/)
@@ -299,6 +315,7 @@ test(
         workspaceRoot,
         configRoot,
       );
+      await trustWorkspace(configRoot, workspaceRoot);
 
       const mcpPath = path.join(pluginRoot, ".mcp.json");
       const mcp = JSON.parse(await readFile(mcpPath, "utf8"));
@@ -360,6 +377,11 @@ test(
         reportsConnected(rejectedOutput),
         false,
         "Host smoke wrapper accepted an unrelated absolute plugin-data directory",
+      );
+      assert.match(
+        rejectedOutput,
+        /Failed to connect/i,
+        "Negative control did not reach the MCP health check",
       );
 
       mcp.mcpServers.images.env.GPT_IMAGE_PLUGIN_DATA =
