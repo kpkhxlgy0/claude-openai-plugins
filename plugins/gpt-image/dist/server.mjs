@@ -45735,15 +45735,17 @@ var editImageSchema = external_exports.preprocess(injectGifSizeDefault, editObje
   return normalizeCompression(value);
 });
 
-// src/shared/untrusted-text.ts
-function isUnsafeResultTextCharacter(character) {
+// src/shared/unsafe-text-characters.ts
+function isUnsafeTextCharacter(character) {
   const codePoint = character.codePointAt(0);
   return codePoint <= 31 || codePoint >= 127 && codePoint <= 159 || codePoint === 1564 || codePoint === 8206 || codePoint === 8207 || codePoint === 8232 || codePoint === 8233 || codePoint >= 8234 && codePoint <= 8238 || codePoint >= 8294 && codePoint <= 8297;
 }
+
+// src/shared/untrusted-text.ts
 function formatUntrustedInlineData(value) {
   let escaped = "";
   for (const character of value) {
-    if (isUnsafeResultTextCharacter(character)) {
+    if (isUnsafeTextCharacter(character)) {
       const codePoint = character.codePointAt(0);
       escaped += `\\u${codePoint.toString(16).padStart(4, "0")}`;
     } else {
@@ -47032,16 +47034,12 @@ var WINDOWS_RESERVED_NAMES = /* @__PURE__ */ new Set([
 function reject(message) {
   throw new AppError("PATH_OUTSIDE_WORKSPACE", message);
 }
-function isUnsafePathTextCharacter(character) {
-  const codePoint = character.codePointAt(0);
-  return codePoint <= 31 || codePoint >= 127 && codePoint <= 159 || codePoint === 1564 || codePoint === 8206 || codePoint === 8207 || codePoint === 8232 || codePoint === 8233 || codePoint >= 8234 && codePoint <= 8238 || codePoint >= 8294 && codePoint <= 8297;
-}
 function assertSafePathText(value) {
   if (value.includes("\0")) {
     reject("Path must not contain NUL bytes");
   }
   for (const character of value) {
-    if (isUnsafePathTextCharacter(character)) {
+    if (isUnsafeTextCharacter(character)) {
       reject("Path must not contain control or bidirectional formatting characters");
     }
   }

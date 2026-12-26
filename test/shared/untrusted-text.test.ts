@@ -41,8 +41,8 @@ const CASES: readonly {
   },
   {
     name: "escapes NUL, ESC, DEL and C1 control characters",
-    value: "\u0000\u001b[31m\u007f\u0085\u009f",
-    expected: "` \\u0000\\u001b[31m\\u007f\\u0085\\u009f `",
+    value: "\u0000\u001b[31m\u001f\u007f\u0085\u009f",
+    expected: "` \\u0000\\u001b[31m\\u001f\\u007f\\u0085\\u009f `",
   },
   {
     name: "escapes Unicode line and paragraph separators",
@@ -51,8 +51,9 @@ const CASES: readonly {
   },
   {
     name: "escapes bidirectional control characters",
-    value: "\u061c\u200e\u200f\u202a\u202e\u2066\u2069",
-    expected: "` \\u061c\\u200e\\u200f\\u202a\\u202e\\u2066\\u2069 `",
+    value: "\u061c\u200e\u200f\u202a\u202b\u202e\u2066\u2067\u2069",
+    expected:
+      "` \\u061c\\u200e\\u200f\\u202a\\u202b\\u202e\\u2066\\u2067\\u2069 `",
   },
   {
     name: "keeps the characters next to the escaped ranges",

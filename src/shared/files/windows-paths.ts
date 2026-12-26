@@ -1,4 +1,5 @@
 import { AppError } from "../errors.ts";
+import { isUnsafeTextCharacter } from "../unsafe-text-characters.ts";
 
 const WINDOWS_RESERVED_NAMES = new Set([
   "CON",
@@ -29,27 +30,12 @@ function reject(message: string): never {
   throw new AppError("PATH_OUTSIDE_WORKSPACE", message);
 }
 
-function isUnsafePathTextCharacter(character: string): boolean {
-  const codePoint = character.codePointAt(0)!;
-  return (
-    codePoint <= 0x1f ||
-    (codePoint >= 0x7f && codePoint <= 0x9f) ||
-    codePoint === 0x061c ||
-    codePoint === 0x200e ||
-    codePoint === 0x200f ||
-    codePoint === 0x2028 ||
-    codePoint === 0x2029 ||
-    (codePoint >= 0x202a && codePoint <= 0x202e) ||
-    (codePoint >= 0x2066 && codePoint <= 0x2069)
-  );
-}
-
 export function assertSafePathText(value: string): void {
   if (value.includes("\0")) {
     reject("Path must not contain NUL bytes");
   }
   for (const character of value) {
-    if (isUnsafePathTextCharacter(character)) {
+    if (isUnsafeTextCharacter(character)) {
       reject("Path must not contain control or bidirectional formatting characters");
     }
   }

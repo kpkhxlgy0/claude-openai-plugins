@@ -1,22 +1,18 @@
-function isUnsafeResultTextCharacter(character: string): boolean {
-  const codePoint = character.codePointAt(0)!;
-  return (
-    codePoint <= 0x1f ||
-    (codePoint >= 0x7f && codePoint <= 0x9f) ||
-    codePoint === 0x061c ||
-    codePoint === 0x200e ||
-    codePoint === 0x200f ||
-    codePoint === 0x2028 ||
-    codePoint === 0x2029 ||
-    (codePoint >= 0x202a && codePoint <= 0x202e) ||
-    (codePoint >= 0x2066 && codePoint <= 0x2069)
-  );
-}
+import { isUnsafeTextCharacter } from "./unsafe-text-characters.ts";
 
+/**
+ * Format untrusted text as inline code for display in a tool result. Unsafe
+ * characters (see `isUnsafeTextCharacter`) become `\uXXXX`.
+ *
+ * The output is not reversible: backslashes pass through unescaped, so text
+ * that already contains `\u000a` looks like an escaped line feed. Characters
+ * outside the unsafe set are not touched, including invisible ones such as
+ * U+200B and U+FEFF. There is no length limit; the caller must bound the length.
+ */
 export function formatUntrustedInlineData(value: string): string {
   let escaped = "";
   for (const character of value) {
-    if (isUnsafeResultTextCharacter(character)) {
+    if (isUnsafeTextCharacter(character)) {
       const codePoint = character.codePointAt(0)!;
       escaped += `\\u${codePoint.toString(16).padStart(4, "0")}`;
     } else {
