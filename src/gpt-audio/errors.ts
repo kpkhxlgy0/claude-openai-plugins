@@ -45,7 +45,7 @@ export const toErrorResult: (error: unknown) => ErrorResult =
  */
 export const ERROR_MESSAGES: Readonly<Record<AudioErrorCode, string>> = {
   CODEX_NOT_FOUND:
-    "The Codex CLI was not found; install it or set the codex_path option",
+    "The Codex CLI was not found; install it, or check the codex_path option",
   CODEX_LOGIN_REQUIRED: "Codex must be signed in with a ChatGPT account",
   CODEX_FAILED: "Codex did not complete the run",
   TIMEOUT: "Codex did not finish within the time limit and was stopped",
