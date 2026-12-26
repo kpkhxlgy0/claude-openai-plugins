@@ -1,7 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { toErrorResult } from "../errors.ts";
 import type { PublishedImage } from "../files/atomic-output.ts";
-import type { ResolvedOutputPath } from "../files/workspace-paths.ts";
+import type { ResolvedOutputPath } from "../../shared/files/workspace-paths.ts";
 import type { OutputImageInfo } from "../images/types.ts";
 import {
   parseAnimationFrameSize,

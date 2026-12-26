@@ -14,8 +14,8 @@ import path from "node:path";
 import { AppError } from "../errors.ts";
 import { inspectImage } from "../images/inspect-image.ts";
 import type { ImageInfo } from "../images/types.ts";
-import type { ResolvedInputPath } from "./workspace-paths.ts";
-import { isPathInsideRoot } from "./workspace-roots.ts";
+import type { ResolvedInputPath } from "../../shared/files/workspace-paths.ts";
+import { isPathInsideRoot } from "../../shared/files/workspace-roots.ts";
 
 export const MAX_INPUT_BYTES = 50 * 1024 * 1024;
 export const MAX_AGGREGATE_INPUT_BYTES = 200 * 1024 * 1024;

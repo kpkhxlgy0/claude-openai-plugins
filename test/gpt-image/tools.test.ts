@@ -27,8 +27,8 @@ import {
   type PublicationWarning,
 } from "../../src/gpt-image/files/atomic-output.ts";
 import { makeDefaultOutputPath } from "../../src/gpt-image/files/default-output.ts";
-import { WorkspacePaths } from "../../src/gpt-image/files/workspace-paths.ts";
-import { WorkspaceRootRegistry } from "../../src/gpt-image/files/workspace-roots.ts";
+import { WorkspacePaths } from "../../src/shared/files/workspace-paths.ts";
+import { WorkspaceRootRegistry } from "../../src/shared/files/workspace-roots.ts";
 import type { ImageInfo } from "../../src/gpt-image/images/types.ts";
 import type {
   ImageProvider,

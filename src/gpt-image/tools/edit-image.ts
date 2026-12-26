@@ -1,6 +1,6 @@
 import { AppError } from "../errors.ts";
 import type { InputSnapshot } from "../files/input-snapshot.ts";
-import { isSamePath } from "../files/workspace-roots.ts";
+import { isSamePath } from "../../shared/files/workspace-roots.ts";
 import type { ProviderEditRequest } from "../openai/types.ts";
 import type { EditImageInput } from "../schemas.ts";
 import { buildImageToolOutput } from "./result.ts";

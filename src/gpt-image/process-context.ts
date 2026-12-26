@@ -1,6 +1,6 @@
 import type { RuntimeConfig } from "./config/environment.ts";
 import { processPaidCallGate } from "./concurrency.ts";
-import type { WorkspaceRootRegistry } from "./files/workspace-roots.ts";
+import type { WorkspaceRootRegistry } from "../shared/files/workspace-roots.ts";
 import type { ImageProvider } from "./openai/types.ts";
 import type { ToolContext } from "./tools/types.ts";
 

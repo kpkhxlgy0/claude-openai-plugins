@@ -1,7 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadEnvironment } from "./config/environment.ts";
 import { toErrorResult } from "./errors.ts";
-import { WorkspaceRootRegistry } from "./files/workspace-roots.ts";
+import { WorkspaceRootRegistry } from "../shared/files/workspace-roots.ts";
 import { createSafeLogger } from "./logger.ts";
 import { OpenAIImageClient } from "./openai/openai-image-client.ts";
 import { createProcessToolContext } from "./process-context.ts";

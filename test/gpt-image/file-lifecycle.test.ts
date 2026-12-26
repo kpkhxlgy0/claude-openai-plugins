@@ -31,8 +31,8 @@ import { makeDefaultOutputPath } from "../../src/gpt-image/files/default-output.
 import {
   type ResolvedInputPath,
   WorkspacePaths,
-} from "../../src/gpt-image/files/workspace-paths.ts";
-import { WorkspaceRootRegistry } from "../../src/gpt-image/files/workspace-roots.ts";
+} from "../../src/shared/files/workspace-paths.ts";
+import { WorkspaceRootRegistry } from "../../src/shared/files/workspace-roots.ts";
 import {
   corruptWebPBitstream,
   makeBaselineJpeg,

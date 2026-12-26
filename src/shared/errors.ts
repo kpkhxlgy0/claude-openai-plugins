@@ -7,8 +7,10 @@ export type SharedErrorCode =
   | "RATE_LIMITED"
   | "INTERNAL_ERROR";
 
-// Code is never inferred from the argument, so shared modules can only throw
-// the shared codes. A plugin binds Code to its own table in its errors.ts.
+// Code is never inferred from the argument, so a plain `new AppError(code, …)`
+// accepts the shared codes only. That catches slips but is no guarantee: an
+// explicit type argument or an annotated type naming another code still compiles.
+// A plugin binds Code to its own table in its errors.ts.
 export class AppError<Code extends string = SharedErrorCode> extends Error {
   readonly code: Code;
 
@@ -29,6 +31,7 @@ export function toErrorResult<Code extends string = SharedErrorCode>(
   error: unknown,
 ): ErrorResult<Code> {
   if (error instanceof AppError) {
+    // Not checked against Code: callers get whatever code the thrown error carries.
     return {
       isError: true,
       code: error.code,

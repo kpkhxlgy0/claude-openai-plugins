@@ -9,7 +9,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { AppError, toErrorResult, type ErrorCode } from "./errors.ts";
-import { WorkspaceRootRegistry } from "./files/workspace-roots.ts";
+import { WorkspaceRootRegistry } from "../shared/files/workspace-roots.ts";
 import { createSafeLogger, type SafeLogger } from "./logger.ts";
 import {
   DEFAULT_IMAGE_MODEL,

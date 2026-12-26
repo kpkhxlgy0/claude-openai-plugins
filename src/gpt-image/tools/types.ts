@@ -17,8 +17,8 @@ import {
   WorkspacePaths,
   type ResolvedInputPath,
   type ResolvedOutputPath,
-} from "../files/workspace-paths.ts";
-import type { WorkspaceRootRegistry } from "../files/workspace-roots.ts";
+} from "../../shared/files/workspace-paths.ts";
+import type { WorkspaceRootRegistry } from "../../shared/files/workspace-roots.ts";
 import type {
   OutputImageFormat,
   OutputImageMimeType,

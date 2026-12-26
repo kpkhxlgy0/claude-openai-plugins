@@ -23205,7 +23205,7 @@ function loadEnvironment(env) {
   return config2;
 }
 
-// src/gpt-image/files/workspace-roots.ts
+// src/shared/files/workspace-roots.ts
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 function isWindows() {
@@ -23258,7 +23258,7 @@ function requireUniqueMatch(matches) {
     return matches[0];
   }
   if (matches.length > 1) {
-    throw new AppError2(
+    throw new AppError(
       "WORKSPACE_ROOT_REQUIRED",
       "Workspace root selector matches multiple approved roots"
     );
@@ -23290,7 +23290,7 @@ function selectApprovedWorkspaceRoot(roots, requested, policy = HOST_SELECTION_P
       return folded;
     }
   }
-  throw new AppError2(
+  throw new AppError(
     "PATH_OUTSIDE_WORKSPACE",
     "Requested workspace root is not an approved root"
   );
@@ -23301,19 +23301,19 @@ var WorkspaceRootRegistry = class {
     const next = [];
     for (const raw of paths) {
       if (typeof raw !== "string" || raw.trim() === "") {
-        throw new AppError2("INVALID_INPUT", "Workspace root must be a non-empty path");
+        throw new AppError("INVALID_INPUT", "Workspace root must be a non-empty path");
       }
       let stats;
       try {
         stats = await stat(raw);
       } catch {
-        throw new AppError2(
+        throw new AppError(
           "CONFIG_INVALID",
           "Workspace root must be an existing local directory"
         );
       }
       if (!stats.isDirectory()) {
-        throw new AppError2(
+        throw new AppError(
           "CONFIG_INVALID",
           "Workspace root must be an existing local directory"
         );
@@ -23322,7 +23322,7 @@ var WorkspaceRootRegistry = class {
       try {
         canonicalPath = await realpath(raw);
       } catch {
-        throw new AppError2(
+        throw new AppError(
           "CONFIG_INVALID",
           "Workspace root must be an existing local directory"
         );
@@ -23339,7 +23339,7 @@ var WorkspaceRootRegistry = class {
   }
   select(requested) {
     if (this.#roots.length === 0) {
-      throw new AppError2(
+      throw new AppError(
         "WORKSPACE_ROOT_REQUIRED",
         "No approved workspace root is configured"
       );
@@ -23348,7 +23348,7 @@ var WorkspaceRootRegistry = class {
       if (this.#roots.length === 1) {
         return this.#roots[0];
       }
-      throw new AppError2(
+      throw new AppError(
         "WORKSPACE_ROOT_REQUIRED",
         "Multiple workspace roots require an explicit approved selector"
       );
@@ -46966,11 +46966,11 @@ function makeDefaultOutputPath(format, now = /* @__PURE__ */ new Date(), randomB
   return path5.posix.join(DEFAULT_OUTPUT_DIRECTORY, filename);
 }
 
-// src/gpt-image/files/workspace-paths.ts
+// src/shared/files/workspace-paths.ts
 import { lstat as lstat2, realpath as realpath4 } from "node:fs/promises";
 import path6 from "node:path";
 
-// src/gpt-image/files/windows-paths.ts
+// src/shared/files/windows-paths.ts
 var WINDOWS_RESERVED_NAMES = /* @__PURE__ */ new Set([
   "CON",
   "PRN",
@@ -46996,7 +46996,7 @@ var WINDOWS_RESERVED_NAMES = /* @__PURE__ */ new Set([
   "LPT9"
 ]);
 function reject(message) {
-  throw new AppError2("PATH_OUTSIDE_WORKSPACE", message);
+  throw new AppError("PATH_OUTSIDE_WORKSPACE", message);
 }
 function isUnsafePathTextCharacter(character) {
   const codePoint = character.codePointAt(0);
@@ -47014,10 +47014,10 @@ function assertSafePathText(value) {
 }
 function assertPortableRelativePath(value) {
   if (typeof value !== "string") {
-    throw new AppError2("INVALID_INPUT", "Path must be a string");
+    throw new AppError("INVALID_INPUT", "Path must be a string");
   }
   if (value.length === 0 || value.trim().length === 0) {
-    throw new AppError2("INVALID_INPUT", "Path must not be empty");
+    throw new AppError("INVALID_INPUT", "Path must not be empty");
   }
   assertSafePathText(value);
   if (value.startsWith("/") || value.startsWith("\\")) {
@@ -47051,7 +47051,7 @@ function toPosixRelative(value) {
   return value.replaceAll("\\", "/");
 }
 
-// src/gpt-image/files/workspace-paths.ts
+// src/shared/files/workspace-paths.ts
 function isWindows2() {
   return process.platform === "win32";
 }
@@ -47110,27 +47110,27 @@ async function resolveContainedPath(root, candidateAbsolute) {
   try {
     existingCanonical = await realpath4(existing);
   } catch {
-    throw new AppError2(
+    throw new AppError(
       "PATH_OUTSIDE_WORKSPACE",
       "Path could not be resolved inside the workspace root"
     );
   }
   if (!isPathInsideRoot(root.canonicalPath, existingCanonical)) {
-    throw new AppError2(
+    throw new AppError(
       "PATH_OUTSIDE_WORKSPACE",
       "Path escapes the approved workspace root"
     );
   }
   const absolutePath = remainder.length === 0 ? existingCanonical : path6.join(existingCanonical, ...remainder);
   if (!isPathInsideRoot(root.canonicalPath, absolutePath)) {
-    throw new AppError2(
+    throw new AppError(
       "PATH_OUTSIDE_WORKSPACE",
       "Path escapes the approved workspace root"
     );
   }
   const relative = path6.relative(root.canonicalPath, absolutePath);
   if (relative.startsWith("..") || path6.isAbsolute(relative) || relative.includes("\0")) {
-    throw new AppError2(
+    throw new AppError(
       "PATH_OUTSIDE_WORKSPACE",
       "Path escapes the approved workspace root"
     );
@@ -47147,7 +47147,7 @@ var WorkspacePaths = class {
   roots;
   async resolveInput(userPath, workspaceRootSelector) {
     if (typeof userPath !== "string" || userPath.trim() === "") {
-      throw new AppError2("INVALID_INPUT", "Input path must be a non-empty string");
+      throw new AppError("INVALID_INPUT", "Input path must be a non-empty string");
     }
     assertSafePathText(userPath);
     if (looksAbsolute(userPath)) {
@@ -47158,7 +47158,7 @@ var WorkspacePaths = class {
     const candidate = path6.resolve(root.canonicalPath, userPath.replaceAll("\\", "/"));
     const resolved = await resolveContainedPath(root, candidate);
     if (resolved.relativePath === "." || resolved.relativePath === "") {
-      throw new AppError2("INVALID_INPUT", "Input path must refer to a file under the root");
+      throw new AppError("INVALID_INPUT", "Input path must refer to a file under the root");
     }
     return {
       root,
@@ -47168,11 +47168,11 @@ var WorkspacePaths = class {
   }
   async resolveOutput(userPath, workspaceRootSelector) {
     if (typeof userPath !== "string" || userPath.trim() === "") {
-      throw new AppError2("INVALID_INPUT", "Output path must be a non-empty string");
+      throw new AppError("INVALID_INPUT", "Output path must be a non-empty string");
     }
     assertSafePathText(userPath);
     if (looksAbsolute(userPath)) {
-      throw new AppError2(
+      throw new AppError(
         "PATH_OUTSIDE_WORKSPACE",
         "Output paths must be relative to an approved workspace root"
       );
@@ -47182,24 +47182,24 @@ var WorkspacePaths = class {
     const candidate = path6.resolve(root.canonicalPath, userPath.replaceAll("\\", "/"));
     const resolved = await resolveContainedPath(root, candidate);
     if (resolved.relativePath === "." || resolved.relativePath === "") {
-      throw new AppError2("INVALID_INPUT", "Output path must refer to a file under the root");
+      throw new AppError("INVALID_INPUT", "Output path must refer to a file under the root");
     }
     try {
       const leafStat = await lstat2(resolved.absolutePath);
       if (leafStat.isSymbolicLink()) {
-        throw new AppError2(
+        throw new AppError(
           "PATH_OUTSIDE_WORKSPACE",
           "Output path must not be a symbolic link"
         );
       }
-      throw new AppError2("OUTPUT_EXISTS", "Output path already exists");
+      throw new AppError("OUTPUT_EXISTS", "Output path already exists");
     } catch (error51) {
-      if (error51 instanceof AppError2) {
+      if (error51 instanceof AppError) {
         throw error51;
       }
       const err = error51;
       if (err.code !== "ENOENT") {
-        throw new AppError2(
+        throw new AppError(
           "PATH_OUTSIDE_WORKSPACE",
           "Output path could not be validated"
         );
@@ -47207,7 +47207,7 @@ var WorkspacePaths = class {
     }
     const parentPath = path6.dirname(resolved.absolutePath);
     if (!isPathInsideRoot(root.canonicalPath, parentPath)) {
-      throw new AppError2(
+      throw new AppError(
         "PATH_OUTSIDE_WORKSPACE",
         "Output parent escapes the approved workspace root"
       );
@@ -47221,10 +47221,10 @@ var WorkspacePaths = class {
   }
   async #resolveAbsoluteInput(userPath, workspaceRootSelector) {
     if (userPath.includes("\0")) {
-      throw new AppError2("PATH_OUTSIDE_WORKSPACE", "Path must not contain NUL bytes");
+      throw new AppError("PATH_OUTSIDE_WORKSPACE", "Path must not contain NUL bytes");
     }
     if (userPath.startsWith("\\\\") || userPath.startsWith("//") || /^[A-Za-z]:[^\\/]/.test(userPath)) {
-      throw new AppError2(
+      throw new AppError(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
@@ -47233,7 +47233,7 @@ var WorkspacePaths = class {
     try {
       candidateAbsolute = path6.resolve(userPath);
     } catch {
-      throw new AppError2(
+      throw new AppError(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
@@ -47242,7 +47242,7 @@ var WorkspacePaths = class {
       const root2 = this.roots.select(workspaceRootSelector);
       const resolved = await resolveContainedPath(root2, candidateAbsolute);
       if (resolved.relativePath === "." || resolved.relativePath === "") {
-        throw new AppError2("INVALID_INPUT", "Input path must refer to a file under the root");
+        throw new AppError("INVALID_INPUT", "Input path must refer to a file under the root");
       }
       return {
         root: root2,
@@ -47255,7 +47255,7 @@ var WorkspacePaths = class {
     try {
       existingCanonical = await realpath4(existing);
     } catch {
-      throw new AppError2(
+      throw new AppError(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
@@ -47263,7 +47263,7 @@ var WorkspacePaths = class {
     const reconstructed = remainder.length === 0 ? existingCanonical : path6.join(existingCanonical, ...remainder);
     const listed = this.roots.list();
     if (listed.length === 0) {
-      throw new AppError2(
+      throw new AppError(
         "WORKSPACE_ROOT_REQUIRED",
         "No approved workspace root is configured"
       );
@@ -47272,27 +47272,27 @@ var WorkspacePaths = class {
       (root2) => isPathInsideRoot(root2.canonicalPath, reconstructed)
     );
     if (matches.length === 0) {
-      throw new AppError2(
+      throw new AppError(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
     }
     if (matches.length > 1) {
-      throw new AppError2(
+      throw new AppError(
         "WORKSPACE_ROOT_REQUIRED",
         "Absolute input matches multiple workspace roots"
       );
     }
     const root = matches[0];
     if (!isPathInsideRoot(root.canonicalPath, existingCanonical)) {
-      throw new AppError2(
+      throw new AppError(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
     }
     const relative = path6.relative(root.canonicalPath, reconstructed);
     if (relative.startsWith("..") || path6.isAbsolute(relative) || relative === "") {
-      throw new AppError2(
+      throw new AppError(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );

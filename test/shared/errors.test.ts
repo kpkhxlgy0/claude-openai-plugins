@@ -30,8 +30,9 @@ test("the gpt-image AppError is the shared class", async () => {
   assert.equal(image.AppError, AppError);
 });
 
-// Never called: `npm run typecheck` proves that, without explicit type
-// arguments, the shared class accepts the shared codes only.
+// Never called: `npm run typecheck` proves that a plain `new AppError(code, …)`
+// accepts the shared codes only. An explicit type argument or an annotated type
+// naming another code still compiles.
 function pluginCodesFailTypeChecking(): void {
   new AppError("INVALID_INPUT", "a shared code");
   // @ts-expect-error CONFIG_MISSING belongs to gpt-image, not to shared code.

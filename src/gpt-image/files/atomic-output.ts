@@ -21,11 +21,11 @@ import {
   type OutputImageFormat,
   type OutputImageInfo,
 } from "../images/types.ts";
-import type { ResolvedOutputPath } from "./workspace-paths.ts";
+import type { ResolvedOutputPath } from "../../shared/files/workspace-paths.ts";
 import {
   isPathInsideRoot,
   isSamePath,
-} from "./workspace-roots.ts";
+} from "../../shared/files/workspace-roots.ts";
 
 const TEMP_NAME_ATTEMPTS = 16;
 const TEMP_REMOVE_ATTEMPTS = 3;

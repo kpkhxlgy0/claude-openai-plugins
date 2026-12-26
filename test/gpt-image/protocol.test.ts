@@ -21,10 +21,10 @@ import {
 } from "../../src/gpt-image/concurrency.ts";
 import type { OutputPublisher } from "../../src/gpt-image/files/atomic-output.ts";
 import type { InputSnapshotter } from "../../src/gpt-image/files/input-snapshot.ts";
-import { WorkspacePaths } from "../../src/gpt-image/files/workspace-paths.ts";
+import { WorkspacePaths } from "../../src/shared/files/workspace-paths.ts";
 import type { RuntimeConfig } from "../../src/gpt-image/config/environment.ts";
 import { AppError } from "../../src/gpt-image/errors.ts";
-import { WorkspaceRootRegistry } from "../../src/gpt-image/files/workspace-roots.ts";
+import { WorkspaceRootRegistry } from "../../src/shared/files/workspace-roots.ts";
 import { createSafeLogger } from "../../src/gpt-image/logger.ts";
 import type {
   ImageProvider,
