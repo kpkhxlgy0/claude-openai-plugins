@@ -2,6 +2,18 @@
 
 All notable changes to this plugin are documented in this file.
 
+## [0.3.1] - 2026-12-27
+
+### Changed
+
+- This repository now hosts more than one plugin in the `kpk-plugins` marketplace. `gpt-image` moved to `plugins/gpt-image/`, and the marketplace entry points to `./plugins/gpt-image`. An installed copy contains only that directory: the manifest, the MCP configuration, the skills, the command, the prebuilt server and these documents.
+- Workspace and path rules, no-overwrite publication, the bounded request gate, and the error and logging foundations now live in code shared with other plugins in this repository. Tool names, inputs, results, defaults, error codes and messages are unchanged.
+
+### Verification
+
+- Type checking, the unit and protocol tests, the prebuilt-bundle tests, strict package validation, `claude plugin validate` for the marketplace root and for the plugin directory, and the Claude host smoke test pass.
+- No paid image API call was made for this release, and no live provider verification was performed.
+
 ## [0.3.0] - 2026-11-12
 
 ### Added

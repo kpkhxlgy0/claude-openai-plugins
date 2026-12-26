@@ -164,7 +164,7 @@ export class WorkspacePaths {
     const candidate = path.resolve(root.canonicalPath, userPath.replaceAll("\\", "/"));
     const resolved = await resolveContainedPath(root, candidate);
     // Relative inputs should not resolve to the root itself as a file path typically,
-    // but empty relative after resolution is only "." which is not a useful image path.
+    // but empty relative after resolution is only "." which is not a useful file path.
     if (resolved.relativePath === "." || resolved.relativePath === "") {
       throw new AppError("INVALID_INPUT", "Input path must refer to a file under the root");
     }

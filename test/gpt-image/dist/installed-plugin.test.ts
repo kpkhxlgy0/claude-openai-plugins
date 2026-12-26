@@ -181,7 +181,7 @@ test("Git-index marketplace copy decodes WebP and serves free status without nod
         openai_api_key?: { sensitive?: unknown; required?: unknown };
       };
     };
-    assert.equal(plugin.version, "0.3.0");
+    assert.equal(plugin.version, definition.version);
     assert.equal(plugin.userConfig?.openai_api_key?.sensitive, true);
     assert.equal(plugin.userConfig?.openai_api_key?.required, false);
 
@@ -349,7 +349,7 @@ test("Git-index marketplace copy decodes WebP and serves free status without nod
     assert.equal(callResult?.isError, undefined);
     const structured = callResult?.structuredContent;
     assert.equal(structured?.model, "gpt-image-2.6-flare");
-    assert.equal(structured?.server_version, "0.3.0");
+    assert.equal(structured?.server_version, definition.version);
     assert.equal(structured?.api_key_configured, false);
     assert.equal(structured?.base_url_configured, false);
     assert.equal(structured?.base_url_valid, true);

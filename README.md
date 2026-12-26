@@ -28,8 +28,8 @@ The plugin's README covers its requirements, configuration, tools, and costs.
 
 - `.claude-plugin/marketplace.json`: the marketplace manifest.
 - `plugins/`: one directory per plugin, holding only the files that are installed on a user's machine, including the prebuilt server.
-- `src/`: TypeScript sources, one directory per plugin.
-- `test/`: tests, one directory per plugin plus `test/shared/` for the repository itself.
+- `src/`: TypeScript sources, one directory per plugin plus `src/shared/` for code the plugins share.
+- `test/`: tests, one directory per plugin plus `test/shared/` for the shared code and the repository itself.
 - `scripts/`: the build and package validation scripts.
 
 To build and test from source, follow [the plugin's README](plugins/gpt-image/README.md#build-and-test-from-source). Run the commands from the repository root.

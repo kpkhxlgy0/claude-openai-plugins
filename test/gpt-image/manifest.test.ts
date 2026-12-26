@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { PLUGINS } from "../../scripts/plugins.mjs";
+
 async function json(path: string) {
   return JSON.parse(await readFile(path, "utf8"));
 }
@@ -16,9 +18,11 @@ test("API key is sensitive and MCP uses plugin substitutions", async () => {
 });
 
 test("plugin identity and approved userConfig fields", async () => {
+  const definition = PLUGINS.find(({ name }) => name === "gpt-image");
+  assert.ok(definition);
   const plugin = await json("plugins/gpt-image/.claude-plugin/plugin.json");
   assert.equal(plugin.name, "gpt-image");
-  assert.equal(plugin.version, "0.3.0");
+  assert.equal(plugin.version, definition.version);
   assert.equal(plugin.author.name, "KPK");
   assert.deepEqual(Object.keys(plugin.userConfig).sort(), [
     "openai_api_key",

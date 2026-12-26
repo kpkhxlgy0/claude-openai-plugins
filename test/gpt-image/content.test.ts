@@ -768,6 +768,20 @@ test("legal and release files identify the release without unsupported verificat
     "CHANGELOG.md 0.3.0 release section",
   );
   assert.match(release, /No paid image API call was made/);
+  const layoutReleaseStart = changelog.indexOf("\n## [0.3.1] - 2026-12-27\n");
+  assert.ok(
+    layoutReleaseStart >= 0,
+    "CHANGELOG.md must have a 0.3.1 release section",
+  );
+  assert.ok(
+    layoutReleaseStart < releaseStart,
+    "CHANGELOG.md 0.3.1 release section must precede the 0.3.0 release",
+  );
+  assertIncludesAll(
+    changelog.slice(layoutReleaseStart, releaseStart),
+    ["`plugins/gpt-image/`", "`kpk-plugins`"],
+    "CHANGELOG.md 0.3.1 release section",
+  );
   assert.match(changelog, /API key.{0,100}(?:optional|not required).{0,120}(?:startup|manifest)/is);
   assert.ok(
     changelog.includes(

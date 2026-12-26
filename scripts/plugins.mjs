@@ -4,7 +4,7 @@
 export const PLUGINS = [
   {
     name: "gpt-image",
-    version: "0.3.0",
+    version: "0.3.1",
     root: "plugins/gpt-image",
     sourceRoot: "src/gpt-image",
     testRoot: "test/gpt-image",

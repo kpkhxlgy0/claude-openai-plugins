@@ -3,7 +3,7 @@ import test from "node:test";
 import { AppError } from "../../src/shared/errors.ts";
 import { Semaphore } from "../../src/shared/semaphore.ts";
 
-test("the semaphore is FIFO, allows one paid call at a time, and releases after failure", async () => {
+test("the semaphore is FIFO, allows one operation at a time, and releases after failure", async () => {
   const gate = new Semaphore(1);
   const starts: number[] = [];
   let active = 0;

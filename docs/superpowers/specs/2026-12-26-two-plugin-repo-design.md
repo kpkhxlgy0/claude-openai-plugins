@@ -123,7 +123,12 @@ claude-openai-plugins/
 ## 10. 没验的
 
 - 推送以后装着的图片插件自动更新到新结构、钥匙还在不在（第 6 节）。
-- `claude plugin validate` 对"市场在仓库根、插件在子目录"这种摆法的要求（做的时候跑）。
+
+原来列在这里的"`claude plugin validate` 对'市场在仓库根、插件在子目录'这种摆法的要求"，做的时候验了（2026-12-27）：
+
+- 对仓库根跑 `claude plugin validate . --strict`，查的是市场清单；某一项的 `version` 和那个插件 `plugin.json` 里的不一样就不过。
+- 对插件目录跑 `claude plugin validate plugins/gpt-image --strict`，查的是插件本身。
+- 这个分支上两条都过。查插件的那条会提示"没有图标"和"没声明要连的主机"，不影响结果。
 
 ## 11. 动手前量的底（2026-12-26，分支 `claude/two-plugin-repo`，一行代码没动）
 

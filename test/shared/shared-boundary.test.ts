@@ -14,7 +14,7 @@ function pluginImports(source: string): string[] {
     .filter((specifier) => PLUGIN_DIRECTORY.test(specifier));
 }
 
-test("the boundary check flags every form of import from a plugin directory", () => {
+test("the boundary check flags every quoted form of import from a plugin directory", () => {
   const flagged: [source: string, specifier: string][] = [
     ['import { a } from "../gpt-image/errors.ts";', "../gpt-image/errors.ts"],
     ['import "../gpt-audio/index.ts";', "../gpt-audio/index.ts"],
