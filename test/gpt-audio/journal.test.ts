@@ -352,6 +352,61 @@ test("an interrupted run without a snapshot made no generation call", async () =
   });
 });
 
+test("an interrupted fetch still names its task as fetchable", async (t) => {
+  const FETCH: RunStart = { tool: "fetch_audio_result", taskId: TASK_ID };
+  const cases: Array<{
+    name: string;
+    start: RunStart;
+    snapshot?: GenerationSnapshotEntry;
+    calls: number;
+    taskId: string | null;
+  }> = [
+    { name: "without a snapshot", start: FETCH, calls: 0, taskId: TASK_ID },
+    {
+      name: "with an unrequested generation",
+      start: FETCH,
+      snapshot: {
+        ...FETCHABLE,
+        argumentsMatch: false,
+        taskId: OTHER_TASK_ID,
+        recoverable: false,
+      },
+      calls: 1,
+      taskId: TASK_ID,
+    },
+    {
+      name: "without a task id on record",
+      start: { tool: "fetch_audio_result" },
+      snapshot: FETCHABLE,
+      calls: 1,
+      taskId: null,
+    },
+  ];
+  for (const { name, start, snapshot, calls, taskId } of cases) {
+    await t.test(name, async () => {
+      await withTempDirectory(async (directory) => {
+        const journal = makeJournal(directory);
+        const run = await journal.start(start);
+        if (snapshot !== undefined) {
+          await journal.generationSnapshot(run, snapshot);
+        }
+        assert.deepEqual(await journal.recent(5), [
+          {
+            started_at: timeOf(1),
+            tool: "fetch_audio_result",
+            outcome: "unknown",
+            generation_calls: calls,
+            task_id: taskId,
+            recoverable: taskId !== null,
+          },
+        ]);
+        assert.equal(await journal.findFetchable(TASK_ID), undefined);
+        assert.equal(await journal.findFetchable(OTHER_TASK_ID), undefined);
+      });
+    });
+  }
+});
+
 test("the last snapshot of a run replaces the earlier ones", async () => {
   await withTempDirectory(async (directory) => {
     const journal = makeJournal(directory);
@@ -614,20 +669,93 @@ test("a file saved with Windows line ends is still read", async () => {
   });
 });
 
-test("a run started after an unfinished last line is not lost", async () => {
+test("a record after an unfinished last line is not lost", async (t) => {
+  const fragment = '{"v":1,"t":"gener';
+  const writes: Array<{
+    name: string;
+    write: (journal: RunJournal) => Promise<unknown>;
+    expected: Array<{ outcome: string; generation_calls: number | null }>;
+  }> = [
+    {
+      name: "start",
+      write: (journal) => journal.start({ tool: "fetch_audio_result" }),
+      expected: [
+        { outcome: "unknown", generation_calls: 0 },
+        { outcome: "unknown", generation_calls: 0 },
+      ],
+    },
+    {
+      name: "generationSnapshot",
+      write: (journal) => journal.generationSnapshot("before", TWO_CALLS),
+      expected: [{ outcome: "unknown", generation_calls: 2 }],
+    },
+    {
+      name: "end",
+      write: (journal) => journal.end("before", DOWNLOAD_FAILED),
+      expected: [{ outcome: "DOWNLOAD_FAILED", generation_calls: 1 }],
+    },
+  ];
+  for (const { name, write, expected } of writes) {
+    await t.test(name, async () => {
+      await withTempDirectory(async (directory) => {
+        const before = `${toLines(startRecord("before"))}${fragment}`;
+        await writeFile(path.join(directory, FILE_NAME), before);
+        const journal = makeJournal(directory);
+        await write(journal);
+
+        const added = (await readJournal(directory)).slice(before.length);
+        assert.match(added, /^\n\{[^\n]+\}\n$/);
+        assert.deepEqual(
+          (await journal.recent(5)).map(({ outcome, generation_calls }) => ({
+            outcome,
+            generation_calls,
+          })),
+          expected,
+        );
+      });
+    });
+  }
+});
+
+test("a torn snapshot does not hide the end that takes the task back", async () => {
   await withTempDirectory(async (directory) => {
-    const file = path.join(directory, FILE_NAME);
-    const intact = toLines(startRecord("before"));
-    await writeFile(file, `${intact}{"v":1,"t":"gener`);
     const journal = makeJournal(directory);
     const run = await journal.start(GENERATE);
     await journal.generationSnapshot(run, FETCHABLE);
-
-    const runs = await journal.recent(5);
-    assert.deepEqual(
-      runs.map((summary) => summary.generation_calls),
-      [1, 0],
+    const torn = toLines(
+      generationRecord(run, { calls: 2, task_id: null, recoverable: false }),
     );
+    await appendFile(path.join(directory, FILE_NAME), torn.slice(0, 40));
+    await journal.end(run, {
+      outcome: "GENERATION_COUNT_MISMATCH",
+      generationCalls: 2,
+      taskId: null,
+      recoverable: false,
+      published: false,
+    });
+    assert.deepEqual(await journal.recent(5), [
+      {
+        started_at: timeOf(1),
+        tool: "generate_audio",
+        outcome: "GENERATION_COUNT_MISMATCH",
+        generation_calls: 2,
+        task_id: null,
+        recoverable: false,
+      },
+    ]);
+    assert.equal(await journal.findFetchable(TASK_ID), undefined);
+  });
+});
+
+test("an endless last line does not swallow the next run", async () => {
+  await withTempDirectory(async (directory) => {
+    await writeFile(
+      path.join(directory, FILE_NAME),
+      "x".repeat(MAX_READ_BYTES + 1),
+    );
+    const journal = makeJournal(directory);
+    await journal.start(GENERATE);
+    assert.equal((await journal.recent(5)).length, 1);
   });
 });
 
@@ -732,6 +860,45 @@ test("a compaction that fails does not fail the start of a run", async (t) => {
   }
 });
 
+test("a compaction is skipped if another process appends meanwhile", async (t) => {
+  await withTempDirectory(async (directory) => {
+    const journal = makeJournal(directory, { maxRuns: 1 });
+    await journal.start(GENERATE);
+    await journal.start(GENERATE);
+
+    const foreign = toLines(startRecord("foreign", { at: timeOf(30) }));
+    const write = fsPromises.writeFile;
+    const mocked = t.mock.method(
+      fsPromises,
+      "writeFile",
+      async (...args: Parameters<typeof write>) => {
+        await write(...args);
+        await appendFile(path.join(directory, FILE_NAME), foreign);
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      assert.equal(await journal.start(GENERATE), "run-3");
+    } finally {
+      mocked.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(mocked.mock.callCount(), 1);
+    assert.deepEqual(
+      (await readRecords(directory)).map((record) => record["run"]),
+      ["run-1", "run-2", "run-3", "foreign"],
+    );
+    assert.deepEqual(await readdir(directory), [FILE_NAME]);
+
+    // The next start tries again.
+    await journal.start(GENERATE);
+    assert.deepEqual(
+      (await readRecords(directory)).map((record) => record["run"]),
+      ["run-4"],
+    );
+  });
+});
+
 test("writes that are not awaited are stored in the order of the calls", async () => {
   await withTempDirectory(async (directory) => {
     const journal = makeJournal(directory);
@@ -790,6 +957,8 @@ test("assertWritable creates the directory and an empty file, nothing else", asy
     assert.equal(await readJournal(directory), "");
 
     await journal.start(GENERATE);
+    assert.equal((await readRecords(directory)).length, 1);
+    await appendFile(path.join(directory, FILE_NAME), '{"v":1');
     const before = await readJournal(directory);
     await journal.assertWritable();
     assert.equal(await readJournal(directory), before);

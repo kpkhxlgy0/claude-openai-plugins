@@ -64,6 +64,7 @@ const FILE_NAME = "runs.jsonl";
 const DEFAULT_MAX_RUNS = 200;
 const MAX_RECENT = 50;
 const MAX_READ_BYTES = 4 * 1024 * 1024;
+const LINE_FEED = 0x0a;
 
 const timeSchema = z.iso.datetime({ precision: 3 });
 const taskIdSchema = z.string().regex(TASK_ID_PATTERN);
@@ -168,14 +169,33 @@ function parseRuns(lines: readonly string[]): Run[] {
   return [...runs.values()];
 }
 
-function summarize({ start, generation, end }: Run): RunSummary {
+/** The task of a run without an end, and whether its audio can be fetched. */
+function readOpenTask({
+  start,
+  generation,
+}: Run): Pick<RunSummary, "task_id" | "recoverable"> {
+  if (start.tool === "fetch_audio_result") {
+    // It was started for a task that can be fetched, and being interrupted does
+    // not change that, whatever Codex did in the meantime.
+    const taskId = start.task_id ?? null;
+    return { task_id: taskId, recoverable: taskId !== null };
+  }
+  return {
+    task_id: generation?.task_id ?? null,
+    recoverable: generation?.recoverable ?? false,
+  };
+}
+
+function summarize(run: Run): RunSummary {
+  const { start, generation, end } = run;
+  const { task_id, recoverable } = end ?? readOpenTask(run);
   return {
     started_at: start.at,
     tool: start.tool,
     outcome: end?.outcome ?? "unknown",
     generation_calls: end ? end.generation_calls : (generation?.calls ?? 0),
-    task_id: (end ?? generation)?.task_id ?? null,
-    recoverable: (end ?? generation)?.recoverable ?? false,
+    task_id,
+    recoverable,
   };
 }
 
@@ -194,8 +214,14 @@ function isFetchable({ start, generation, end }: Run, taskId: string): boolean {
   );
 }
 
+interface JournalText {
+  readonly lines: readonly string[];
+  /** Where the file ended when it was read. */
+  readonly size: number;
+}
+
 /** The lines of a file; of one that is too large, the whole lines at its end. */
-async function readLines(file: string): Promise<string[]> {
+async function readLines(file: string): Promise<JournalText> {
   const handle = await open(file, "r");
   try {
     const { size } = await handle.stat();
@@ -213,7 +239,23 @@ async function readLines(file: string): Promise<string[]> {
       length += bytesRead;
     }
     const lines = buffer.toString("utf8", 0, length).split("\n");
-    return offset === 0 ? lines : lines.slice(1);
+    return {
+      lines: offset === 0 ? lines : lines.slice(1),
+      size: offset + length,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Whether the last write to a file was cut short. */
+async function endsWithinLine(file: string): Promise<boolean> {
+  const handle = await open(file, "r");
+  try {
+    const { size } = await handle.stat();
+    if (size === 0) return false;
+    const last = await handle.read(Buffer.alloc(1), 0, 1, size - 1);
+    return last.bytesRead === 1 && last.buffer[0] !== LINE_FEED;
   } finally {
     await handle.close();
   }
@@ -245,10 +287,11 @@ export class RunJournal {
   /** Tries to write, without adding anything. */
   assertWritable(): Promise<void> {
     return this.#enqueue(async (directory) => {
-      await this.#append(directory, "");
+      const file = path.join(directory, FILE_NAME);
+      await mkdir(directory, { recursive: true });
+      await appendFile(file, "");
       // Windows also opens a directory for appending, until something is written.
-      const target = await stat(path.join(directory, FILE_NAME));
-      if (!target.isFile()) throw new Error("Not a file");
+      if (!(await stat(file)).isFile()) throw new Error("Not a file");
     });
   }
 
@@ -270,10 +313,7 @@ export class RunJournal {
       ...(taskId === undefined ? {} : { task_id: taskId }),
     };
     await this.#enqueue(async (directory) => {
-      // A last line without its end would swallow this record, and with it the run.
-      const lastLine = (await this.#read()).at(-1) ?? "";
-      const separator = lastLine === "" ? "" : "\n";
-      await this.#append(directory, `${separator}${JSON.stringify(record)}\n`);
+      await this.#append(directory, record);
       await this.#compact(directory);
     });
     return run;
@@ -294,9 +334,7 @@ export class RunJournal {
       task_id: snapshot.taskId,
       recoverable: snapshot.recoverable,
     };
-    return this.#enqueue((directory) =>
-      this.#append(directory, `${JSON.stringify(record)}\n`),
-    );
+    return this.#enqueue((directory) => this.#append(directory, record));
   }
 
   end(runId: string, info: RunEnd): Promise<void> {
@@ -314,15 +352,14 @@ export class RunJournal {
       ...(sizeBytes === undefined ? {} : { size_bytes: sizeBytes }),
       ...(sha256 === undefined ? {} : { sha256 }),
     };
-    return this.#enqueue((directory) =>
-      this.#append(directory, `${JSON.stringify(record)}\n`),
-    );
+    return this.#enqueue((directory) => this.#append(directory, record));
   }
 
   /** The newest runs first; `limit` counts as 1 to 50. */
   async recent(limit: number): Promise<RunSummary[]> {
     const count = Math.min(Math.max(limit, 1), MAX_RECENT);
-    return parseRuns(await this.#read())
+    const { lines } = await this.#read();
+    return parseRuns(lines)
       .reverse()
       .slice(0, count)
       .map(summarize);
@@ -332,7 +369,8 @@ export class RunJournal {
   async findFetchable(
     taskId: string,
   ): Promise<{ seconds: number; seed: number } | undefined> {
-    for (const run of parseRuns(await this.#read())) {
+    const { lines } = await this.#read();
+    for (const run of parseRuns(lines)) {
       const { seconds, seed } = run.start;
       if (seconds === undefined || seed === undefined) continue;
       if (isFetchable(run, taskId)) return { seconds, seed };
@@ -361,34 +399,42 @@ export class RunJournal {
   }
 
   /** One call per record, so that lines of several processes do not mix. */
-  async #append(directory: string, text: string): Promise<void> {
+  async #append(directory: string, record: RunRecord): Promise<void> {
+    const file = path.join(directory, FILE_NAME);
     await mkdir(directory, { recursive: true });
-    await appendFile(path.join(directory, FILE_NAME), text);
+    // An unfinished last line would swallow this record. A file that cannot be read,
+    // usually because there is none yet, is no reason not to write.
+    const unfinished = await endsWithinLine(file).catch(() => false);
+    await appendFile(file, `${unfinished ? "\n" : ""}${JSON.stringify(record)}\n`);
   }
 
   /** Without a file that can be read there are no lines. */
-  async #read(): Promise<string[]> {
-    if (this.#directory === undefined) return [];
+  async #read(): Promise<JournalText> {
+    const nothing: JournalText = { lines: [], size: 0 };
+    if (this.#directory === undefined) return nothing;
     try {
       return await readLines(path.join(this.#directory, FILE_NAME));
     } catch {
-      return [];
+      return nothing;
     }
   }
 
   /**
-   * Drops all but the newest runs once there are more than twice as many. A line
-   * that another process appends in the meantime is lost.
+   * Drops all but the newest runs once there are more than twice as many. What
+   * another process appends between the last check and the rename is lost.
    */
   async #compact(directory: string): Promise<void> {
-    const runs = parseRuns(await this.#read());
+    const { lines, size } = await this.#read();
+    const runs = parseRuns(lines);
     if (runs.length <= this.#maxRuns * 2) return;
-    const lines = runs.slice(-this.#maxRuns).flatMap((run) => run.lines);
+    const kept = runs.slice(-this.#maxRuns).flatMap((run) => run.lines);
+    const file = path.join(directory, FILE_NAME);
     const suffix = randomBytes(8).toString("hex");
     const temporary = path.join(directory, `.runs-${suffix}.tmp`);
     try {
-      await writeFile(temporary, `${lines.join("\n")}\n`, { flag: "wx" });
-      await rename(temporary, path.join(directory, FILE_NAME));
+      await writeFile(temporary, `${kept.join("\n")}\n`, { flag: "wx" });
+      if ((await stat(file)).size !== size) throw new Error("The file changed");
+      await rename(temporary, file);
     } catch {
       // The file is only larger than it has to be; the next start tries again.
       await rm(temporary, { force: true }).catch(() => {});
