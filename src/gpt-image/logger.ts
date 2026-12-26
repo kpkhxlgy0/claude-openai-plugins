@@ -1,3 +1,7 @@
+import {
+  createAllowlistLogger,
+  type SafeLogWriter,
+} from "../shared/safe-logger.ts";
 import type { ErrorCode } from "./errors.ts";
 import { sanitizeRequestId } from "./openai/map-error.ts";
 
@@ -30,7 +34,7 @@ export interface SafeLogger {
   log(event: SafeLogEvent, fields?: SafeLogFields): void;
 }
 
-export type SafeLogWriter = (line: string) => void;
+export type { SafeLogWriter };
 
 const EVENTS = new Set<SafeLogEvent>([
   "server_start",
@@ -67,52 +71,17 @@ const ERROR_CODES = new Set<ErrorCode>([
   "INTERNAL_ERROR",
 ]);
 
-function safeCount(value: number | undefined): number | undefined {
-  return typeof value === "number" &&
-    Number.isSafeInteger(value) &&
-    value >= 0
-    ? value
-    : undefined;
-}
-
-function writeStderr(line: string): void {
-  process.stderr.write(line);
-}
-
-export function createSafeLogger(
-  write: SafeLogWriter = writeStderr,
-): SafeLogger {
-  return Object.freeze({
-    log(event: SafeLogEvent, fields: SafeLogFields = {}): void {
-      if (!EVENTS.has(event)) {
-        return;
-      }
-
-      const entry: Record<string, string | number> = { event };
-      if (fields.code !== undefined && ERROR_CODES.has(fields.code)) {
-        entry.code = fields.code;
-      }
-      if (fields.phase !== undefined && PHASES.has(fields.phase)) {
-        entry.phase = fields.phase;
-      }
-      const requestId = sanitizeRequestId(fields.requestId);
-      if (requestId !== undefined) {
-        entry.request_id = requestId;
-      }
-      const rootCount = safeCount(fields.rootCount);
-      if (rootCount !== undefined) {
-        entry.root_count = rootCount;
-      }
-      const toolCount = safeCount(fields.toolCount);
-      if (toolCount !== undefined) {
-        entry.tool_count = toolCount;
-      }
-
-      try {
-        write(`${JSON.stringify(entry)}\n`);
-      } catch {
-        // Logging must never interrupt protocol handling or shutdown.
-      }
+export function createSafeLogger(write?: SafeLogWriter): SafeLogger {
+  return createAllowlistLogger(
+    {
+      events: EVENTS,
+      phases: PHASES,
+      codes: ERROR_CODES,
+      strings: {
+        requestId: { key: "request_id", sanitize: sanitizeRequestId },
+      },
+      counts: { rootCount: "root_count", toolCount: "tool_count" },
     },
-  });
+    write,
+  );
 }

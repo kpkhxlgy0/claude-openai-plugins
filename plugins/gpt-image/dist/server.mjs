@@ -23370,6 +23370,49 @@ var WorkspaceRootRegistry = class {
   }
 };
 
+// src/shared/safe-logger.ts
+function safeCount(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
+}
+function writeStderr(line) {
+  process.stderr.write(line);
+}
+function createAllowlistLogger(schema, write = writeStderr) {
+  const strings = Object.entries(schema.strings ?? {});
+  const counts = Object.entries(schema.counts ?? {});
+  return Object.freeze({
+    log(event, fields = {}) {
+      if (!schema.events.has(event)) {
+        return;
+      }
+      const entry = { event };
+      if (fields.code !== void 0 && schema.codes.has(fields.code)) {
+        entry.code = fields.code;
+      }
+      if (fields.phase !== void 0 && schema.phases.has(fields.phase)) {
+        entry.phase = fields.phase;
+      }
+      for (const [field, rule] of strings) {
+        const value = rule.sanitize(fields[field]);
+        if (value !== void 0) {
+          entry[rule.key] = value;
+        }
+      }
+      for (const [field, key] of counts) {
+        const value = safeCount(fields[field]);
+        if (value !== void 0) {
+          entry[key] = value;
+        }
+      }
+      try {
+        write(`${JSON.stringify(entry)}
+`);
+      } catch {
+      }
+    }
+  });
+}
+
 // src/gpt-image/openai/map-error.ts
 var MAX_SAFE_REQUEST_ID_LENGTH = 128;
 var SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
@@ -23482,44 +23525,19 @@ var ERROR_CODES = /* @__PURE__ */ new Set([
   "INVALID_PROVIDER_RESPONSE",
   "INTERNAL_ERROR"
 ]);
-function safeCount(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
-}
-function writeStderr(line) {
-  process.stderr.write(line);
-}
-function createSafeLogger(write = writeStderr) {
-  return Object.freeze({
-    log(event, fields = {}) {
-      if (!EVENTS.has(event)) {
-        return;
-      }
-      const entry = { event };
-      if (fields.code !== void 0 && ERROR_CODES.has(fields.code)) {
-        entry.code = fields.code;
-      }
-      if (fields.phase !== void 0 && PHASES.has(fields.phase)) {
-        entry.phase = fields.phase;
-      }
-      const requestId = sanitizeRequestId(fields.requestId);
-      if (requestId !== void 0) {
-        entry.request_id = requestId;
-      }
-      const rootCount = safeCount(fields.rootCount);
-      if (rootCount !== void 0) {
-        entry.root_count = rootCount;
-      }
-      const toolCount = safeCount(fields.toolCount);
-      if (toolCount !== void 0) {
-        entry.tool_count = toolCount;
-      }
-      try {
-        write(`${JSON.stringify(entry)}
-`);
-      } catch {
-      }
-    }
-  });
+function createSafeLogger(write) {
+  return createAllowlistLogger(
+    {
+      events: EVENTS,
+      phases: PHASES,
+      codes: ERROR_CODES,
+      strings: {
+        requestId: { key: "request_id", sanitize: sanitizeRequestId }
+      },
+      counts: { rootCount: "root_count", toolCount: "tool_count" }
+    },
+    write
+  );
 }
 
 // src/gpt-image/openai/openai-image-client.ts
