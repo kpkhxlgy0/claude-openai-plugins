@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Repository root: `D:\Unity\claude-openai-gpt-image`; do not modify `D:\Unity\claude-plusplus`.
+- Repository root: the root of this repository's checkout, wherever it is cloned; run every command in this plan from there. Do not modify `D:\Unity\claude-plusplus`.
 - One repository equals one plugin; marketplace `source` is exactly `"./"`.
 - Plugin ID is `gpt-image-2@kpk-plugins`; author identity is KPK.
 - Runtime requires Node.js 20+ and must not run npm, npx, lifecycle scripts, or source compilation.
@@ -1064,7 +1064,7 @@ Expected: all pass with no network request to an image endpoint.
 - [ ] **Step 5: Run strict Claude plugin validation**
 
 ```bash
-claude plugin validate D:/Unity/claude-openai-gpt-image --strict
+claude plugin validate . --strict
 ```
 
 Expected: valid root plugin, one marketplace plugin at `./`, and one recognized MCP server named `images`.
@@ -1084,7 +1084,7 @@ Do not enable or call paid image tools with the user's current credential.
 
 - [ ] **Step 7: Scan repository and built artifacts for secrets and source paths**
 
-Run the package validator plus Git searches for API-key patterns, the user's configured endpoint host, and `D:\Unity\claude-openai-gpt-image`. The only allowed absolute repository path is in the design/plan documentation; it must not appear in runtime or release files.
+Run the package validator plus Git searches for API-key patterns, the user's configured endpoint host, and the absolute path of this checkout (the package validator derives it from the checkout it runs in). That path must not appear in runtime or release files; the design/plan documentation refers to the repository root without an absolute path.
 
 - [ ] **Step 8: Confirm Claude++ stayed untouched**
 

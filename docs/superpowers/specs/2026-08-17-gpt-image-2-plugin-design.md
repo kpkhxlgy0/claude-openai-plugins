@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-17
 **Status:** Approved for implementation
-**Repository:** `D:\Unity\claude-openai-gpt-image`
+**Repository:** `claude-openai-gpt-image` (this repository; paths in this document are relative to its root)
 **Plugin ID:** `gpt-image-2@kpk-plugins`
 **Author:** KPK
 
@@ -617,7 +617,7 @@ Implementation is accepted when all of the following succeed without a paid API 
 3. `npm test`
 4. `npm run build`
 5. Re-run tests against the built server.
-6. `claude plugin validate D:\Unity\claude-openai-gpt-image --strict`
+6. `claude plugin validate . --strict` (run from the repository root)
 7. Validate the marketplace descriptor and confirm the single `source: "./"` entry resolves to the root plugin.
 8. Load the repository root as a development plugin and confirm the scoped `images` MCP server connects.
 9. Confirm `tools/list` exposes `get_status`, `generate_image`, and `edit_image`.
