@@ -23393,7 +23393,12 @@ function createAllowlistLogger(schema, write = writeStderr) {
         entry.phase = fields.phase;
       }
       for (const [field, rule] of strings) {
-        const value = rule.sanitize(fields[field]);
+        const raw = fields[field];
+        let value;
+        try {
+          value = rule.sanitize(raw);
+        } catch {
+        }
         if (value !== void 0) {
           entry[rule.key] = value;
         }

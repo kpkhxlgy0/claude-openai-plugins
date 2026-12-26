@@ -8,7 +8,12 @@ export interface SafeLogSchema<
   readonly codes: ReadonlySet<C>;
   /** Field name to output key. Only non-negative safe integers are written. */
   readonly counts?: Readonly<Record<string, string>>;
-  /** Field name to output key and the sanitizer its value has to pass. */
+  /**
+   * Field name to output key and the sanitizer its value has to pass.
+   * `sanitize` runs for every listed field on every line, so it receives
+   * `undefined` when the field is absent. It returns `undefined` to drop the
+   * value and must not throw; if it does, the value is dropped as well.
+   */
   readonly strings?: Readonly<
     Record<
       string,
@@ -72,7 +77,13 @@ export function createAllowlistLogger<
         entry.phase = fields.phase;
       }
       for (const [field, rule] of strings) {
-        const value = rule.sanitize(fields[field]);
+        const raw = fields[field];
+        let value: string | undefined;
+        try {
+          value = rule.sanitize(raw);
+        } catch {
+          // A sanitizer that throws has not approved the value: drop it.
+        }
         if (value !== undefined) {
           entry[rule.key] = value;
         }

@@ -113,6 +113,29 @@ test("a string is dropped when its sanitizer returns undefined", () => {
   ]);
 });
 
+test("a string is dropped when its sanitizer throws and the line is still written", () => {
+  const lines: string[] = [];
+  const logger = createAllowlistLogger(
+    {
+      ...SCHEMA,
+      strings: {
+        // Compiles, but throws for an absent field: sanitizers get undefined then.
+        label: { key: "label", sanitize: (value: string) => value.trim() },
+        batchId: { key: "batch_id", sanitize: digitsOnly },
+      },
+    },
+    (line) => {
+      lines.push(line);
+    },
+  );
+  logger.log("opened", { phase: "start", batchId: "22", itemCount: 1 });
+  logger.log("opened", { label: " ok " });
+  assert.deepEqual(lines, [
+    '{"event":"opened","phase":"start","batch_id":"22","item_count":1}\n',
+    '{"event":"opened","label":"ok"}\n',
+  ]);
+});
+
 test("a field the schema does not list is never written", () => {
   const { lines, logger } = createRecorder();
   logger.log("opened", {
