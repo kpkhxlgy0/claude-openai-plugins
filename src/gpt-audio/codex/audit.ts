@@ -5,6 +5,7 @@ import {
   readResultContent,
   readSoundCall,
   readTaskId,
+  readTaskIds,
   type CodexEvent,
   type SoundCallEvent,
   type SoundCallKind,
@@ -44,95 +45,102 @@ export interface AuditReport {
   readonly receipt: WavReceipt | null;
 }
 
-export interface GenerationCallView {
-  /** False when no arguments are expected, or none have been stated yet. */
+export interface GenerationSnapshot {
+  /** 0 when no generation call has appeared. */
+  readonly generationCalls: number;
+  /** True only when there is exactly one generation call and it is the expected one. */
   readonly argumentsMatch: boolean;
-  /** Null while no event of the call has named one. */
   readonly taskId: string | null;
+  readonly recoverable: boolean;
 }
 
 /** All events that carry the same item id, or a single event without any. */
-type EventGroup = readonly SoundCallEvent[];
+interface EventGroup {
+  readonly kind: SoundCallKind;
+  readonly events: SoundCallEvent[];
+  /** How many calls the order of the events shows. */
+  uses: number;
+  /** Whether the last of these calls is still running. */
+  open: boolean;
+}
 
 /** What the events of one group say together. */
 interface SoundCall {
+  readonly kind: SoundCallKind;
   readonly hasId: boolean;
+  readonly uses: number;
+  /** Every task id that any of the events names. */
+  readonly taskIds: ReadonlySet<string>;
   /**
    * The arguments of every event that states them, so that a change between two
    * events shows.
    */
   readonly arguments: readonly unknown[];
+  /** Of the last use; "in_progress" while that has not completed. */
   readonly status: SoundCallEvent["status"];
   readonly result: unknown;
 }
 
-/** One entry per call; a group that stands for several calls is listed as often. */
-type ByKind<T> = Readonly<Record<SoundCallKind, readonly T[]>>;
-type SoundCalls = ByKind<SoundCall>;
+/** One entry per group, ordered by when the last use of each began. */
+type SoundCalls = Readonly<Record<SoundCallKind, readonly SoundCall[]>>;
 
 /** The first violation, or the receipt of a run without one. */
 type Verdict = ErrorCode | WavReceipt;
 
 /**
- * How many calls a group stands for. An id belongs to one call only as long as
- * that call starts once and ends once; anything more means the id was reused.
+ * Adds the next event of a group and tells whether a new use of the id begins
+ * with it. A start always begins one, even while another is open. An end closes
+ * the open use, or is a use of its own when none is open. Any other event
+ * belongs to the use before it.
  */
-function countCalls(events: EventGroup): number {
-  const inPhase = (phase: SoundCallEvent["phase"]): number =>
-    events.filter((event) => event.phase === phase).length;
-  return Math.max(1, inPhase("started"), inPhase("completed"));
+function addEvent(group: EventGroup, event: SoundCallEvent): boolean {
+  group.events.push(event);
+  if (event.phase === "completed" && group.open) {
+    group.open = false;
+    return false;
+  }
+  if (event.phase === "updated" && group.uses > 0) return false;
+  group.uses += 1;
+  group.open = event.phase !== "completed";
+  return true;
 }
 
-/**
- * The one place that decides which events form a call and how many calls there
- * are. A call is listed at the event that revealed it, so a longer event list
- * only ever appends entries.
- */
-function groupSoundCalls(events: readonly CodexEvent[]): ByKind<EventGroup> {
-  const calls: Record<SoundCallKind, EventGroup[]> = {
-    generate: [],
-    get_result: [],
-    other: [],
+function summarizeGroup({ kind, events, uses, open }: EventGroup): SoundCall {
+  const completed = events.filter((event) => event.phase === "completed").at(-1);
+  return {
+    kind,
+    hasId: events.every((event) => event.itemId !== null),
+    uses,
+    taskIds: new Set(events.flatMap((event) => [...readTaskIds(event.result)])),
+    arguments: events
+      .map((event) => event.arguments)
+      .filter((args) => args !== undefined),
+    // A use without a completed event is still running, whatever it says.
+    status: open ? "in_progress" : (completed?.status ?? "in_progress"),
+    result: (completed ?? events.at(-1))?.result,
   };
-  const groups = new Map<string | symbol, SoundCallEvent[]>();
+}
+
+/** The one place that decides which events belong to the same call. */
+function collectSoundCalls(events: readonly CodexEvent[]): SoundCalls {
+  const groups = new Map<string | symbol, EventGroup>();
   for (const event of events) {
     const call = readSoundCall(event);
     if (call === undefined) continue;
     // Nothing ties events without an id together: each one is a call of its own.
     const key = call.itemId === null ? Symbol("no id") : `${call.kind} ${call.itemId}`;
-    const group = groups.get(key);
-    if (group === undefined) {
-      const created = [call];
-      groups.set(key, created);
-      calls[call.kind].push(created);
-      continue;
+    const group = groups.get(key) ?? { kind: call.kind, events: [], uses: 0, open: false };
+    if (addEvent(group, call)) {
+      // Moves the group to the end of the map.
+      groups.delete(key);
+      groups.set(key, group);
     }
-    const countBefore = countCalls(group);
-    group.push(call);
-    if (countCalls(group) > countBefore) calls[call.kind].push(group);
   }
-  return calls;
-}
-
-function summarizeCall(events: EventGroup): SoundCall {
-  const completed = events.filter((event) => event.phase === "completed").at(-1);
+  const calls = [...groups.values()].map(summarizeGroup);
   return {
-    hasId: events.every((event) => event.itemId !== null),
-    arguments: events
-      .map((event) => event.arguments)
-      .filter((args) => args !== undefined),
-    // A call without a completed event is still running, whatever it says.
-    status: completed?.status ?? "in_progress",
-    result: (completed ?? events.at(-1))?.result,
-  };
-}
-
-function collectSoundCalls(events: readonly CodexEvent[]): SoundCalls {
-  const groups = groupSoundCalls(events);
-  return {
-    generate: groups.generate.map(summarizeCall),
-    get_result: groups.get_result.map(summarizeCall),
-    other: groups.other.map(summarizeCall),
+    generate: calls.filter((call) => call.kind === "generate"),
+    get_result: calls.filter((call) => call.kind === "get_result"),
+    other: calls.filter((call) => call.kind === "other"),
   };
 }
 
@@ -148,8 +156,12 @@ function argumentsSatisfy(
   return call.arguments.length > 0 && call.arguments.every(accepts);
 }
 
-function countGenerations(facts: CodexRunFacts, calls: SoundCalls): number | null {
-  return facts.events.length === 0 ? null : calls.generate.length;
+/** One generation has one task id, so a group stands for no fewer than it names. */
+function countGenerations(calls: SoundCalls): number {
+  return calls.generate.reduce(
+    (count, { uses, taskIds }) => count + Math.max(uses, taskIds.size),
+    0,
+  );
 }
 
 function hasExactKeys(
@@ -181,31 +193,34 @@ function asksForGeneration(call: SoundCall, expected: ExpectedGeneration): boole
   return argumentsSatisfy(call, (args) => generationArgumentsMatch(args, expected));
 }
 
-/** The first one named, so that a known task id never changes again. */
-function readFirstTaskId(events: EventGroup): string | null {
-  for (const event of events) {
-    const taskId = readTaskId(event.result);
-    if (taskId !== null) return taskId;
-  }
-  return null;
-}
-
 /**
- * The generation calls in `events`, grouped and counted by the rules of both
- * audits. Made for a run in progress: with more events, entries are only
- * appended and a known task id stays. `argumentsMatch` judges the arguments
- * stated so far, so it turns false when a later event contradicts them, and
- * turns true only for a call whose earlier events stated none.
+ * What `auditGeneration` would report for these events, without the verdict:
+ * the same count, the same task id and the same `recoverable`. Without
+ * `expected`, no call is a match and nothing is recoverable.
  */
-export function listGenerationCalls(
+export function snapshotGeneration(
   events: readonly CodexEvent[],
   expected?: ExpectedGeneration,
-): readonly GenerationCallView[] {
-  return groupSoundCalls(events).generate.map((group) => ({
-    argumentsMatch:
-      expected !== undefined && asksForGeneration(summarizeCall(group), expected),
-    taskId: readFirstTaskId(group),
-  }));
+): GenerationSnapshot {
+  const calls = collectSoundCalls(events);
+  const generationCalls = countGenerations(calls);
+  // With several calls there is no telling which one the request was.
+  const generation = generationCalls === 1 ? calls.generate[0] : undefined;
+  const taskId = readTaskId(generation?.result);
+  const argumentsMatch =
+    generation !== undefined &&
+    expected !== undefined &&
+    asksForGeneration(generation, expected);
+  return {
+    generationCalls,
+    argumentsMatch,
+    taskId,
+    recoverable:
+      argumentsMatch &&
+      taskId !== null &&
+      !hasCallWithoutId(calls) &&
+      !events.some(isAgentActivity),
+  };
 }
 
 function readWavLinks(result: unknown): ReadonlyArray<Readonly<Record<string, unknown>>> {
@@ -253,6 +268,14 @@ function asksForTaskOnly(call: SoundCall, taskId: string): boolean {
   );
 }
 
+/** Without a single event there is nothing to count from. */
+function reportCount(
+  events: readonly CodexEvent[],
+  { generationCalls }: GenerationSnapshot,
+): number | null {
+  return events.length === 0 ? null : generationCalls;
+}
+
 function toReport(
   facts: Pick<AuditReport, "generationCalls" | "taskId" | "recoverable">,
   verdict: Verdict,
@@ -271,26 +294,20 @@ export function auditGeneration(
   facts: CodexRunFacts,
   expected: ExpectedGeneration,
 ): AuditReport {
+  const snapshot = snapshotGeneration(facts.events, expected);
+  const { generationCalls, argumentsMatch, taskId, recoverable } = snapshot;
   const calls = collectSoundCalls(facts.events);
-  // With several calls there is no telling which one the request was.
-  const generation = calls.generate.length === 1 ? calls.generate[0] : undefined;
-  const taskId = readTaskId(generation?.result);
-  const argumentsMatch =
-    generation !== undefined && asksForGeneration(generation, expected);
-  const callWithoutId = hasCallWithoutId(calls);
+  const [generation] = calls.generate;
 
   const judge = (): Verdict => {
     const runFailure = findRunFailure(facts);
     if (runFailure !== null) return runFailure;
-    if (generation === undefined) {
-      return calls.generate.length === 0
-        ? "SOUND_TOOL_NOT_CALLED"
-        : "GENERATION_COUNT_MISMATCH";
-    }
+    if (generation === undefined) return "SOUND_TOOL_NOT_CALLED";
+    if (generationCalls !== 1) return "GENERATION_COUNT_MISMATCH";
     if (!argumentsMatch) return "REQUEST_MISMATCH";
     if (generation.status !== "completed") return "GENERATION_FAILED";
     if (
-      callWithoutId ||
+      hasCallWithoutId(calls) ||
       calls.other.length > 0 ||
       calls.get_result.some((call) => taskId === null || !asksForTask(call, taskId))
     ) {
@@ -306,15 +323,7 @@ export function auditGeneration(
   };
 
   return toReport(
-    {
-      generationCalls: countGenerations(facts, calls),
-      taskId,
-      recoverable:
-        argumentsMatch &&
-        taskId !== null &&
-        !callWithoutId &&
-        !facts.events.some(isAgentActivity),
-    },
+    { generationCalls: reportCount(facts.events, snapshot), taskId, recoverable },
     judge(),
   );
 }
@@ -324,12 +333,13 @@ export function auditGeneration(
  * stays recorded as fetchable, so the report is always recoverable.
  */
 export function auditFetch(facts: CodexRunFacts, taskId: string): AuditReport {
+  const snapshot = snapshotGeneration(facts.events);
   const calls = collectSoundCalls(facts.events);
 
   const judge = (): Verdict => {
     const runFailure = findRunFailure(facts);
     if (runFailure !== null) return runFailure;
-    if (calls.generate.length > 0) return "GENERATION_COUNT_MISMATCH";
+    if (snapshot.generationCalls > 0) return "GENERATION_COUNT_MISMATCH";
     if (
       hasCallWithoutId(calls) ||
       calls.other.length > 0 ||
@@ -344,7 +354,7 @@ export function auditFetch(facts: CodexRunFacts, taskId: string): AuditReport {
   };
 
   return toReport(
-    { generationCalls: countGenerations(facts, calls), taskId, recoverable: true },
+    { generationCalls: reportCount(facts.events, snapshot), taskId, recoverable: true },
     judge(),
   );
 }

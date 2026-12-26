@@ -117,11 +117,8 @@ export function readResultContent(
   return Array.isArray(content) ? content.filter(isRecord) : [];
 }
 
-/**
- * The task id a result names in a text entry of its own ("Task ID: audiogen_...").
- * Null when there is none, or when two entries name different ids.
- */
-export function readTaskId(result: unknown): string | null {
+/** Every task id a result names in a text entry of its own ("Task ID: audiogen_..."). */
+export function readTaskIds(result: unknown): ReadonlySet<string> {
   const taskIds = new Set<string>();
   for (const { type, text } of readResultContent(result)) {
     if (type !== "text" || typeof text !== "string") continue;
@@ -130,6 +127,11 @@ export function readTaskId(result: unknown): string | null {
     const taskId = line.slice(TASK_ID_LABEL.length);
     if (TASK_ID_PATTERN.test(taskId)) taskIds.add(taskId);
   }
-  const [taskId, ...others] = taskIds;
+  return taskIds;
+}
+
+/** The task id of a result; null when it names none, or more than one. */
+export function readTaskId(result: unknown): string | null {
+  const [taskId, ...others] = readTaskIds(result);
   return taskId === undefined || others.length > 0 ? null : taskId;
 }
