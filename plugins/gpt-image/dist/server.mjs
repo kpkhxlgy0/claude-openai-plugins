@@ -37339,15 +37339,15 @@ var OpenAIImageClient = class {
   }
 };
 
-// src/gpt-image/concurrency.ts
-var PAID_CALL_MAX_PENDING = 8;
+// src/shared/semaphore.ts
 var Semaphore = class {
   #available;
   #maxPending;
+  #overflowMessage;
   #pending = 0;
   #queueHead;
   #queueTail;
-  constructor(capacity = 1, maxPending = Number.MAX_SAFE_INTEGER) {
+  constructor(capacity = 1, maxPending = Number.MAX_SAFE_INTEGER, overflowMessage = "Too many requests are already queued") {
     if (!Number.isSafeInteger(capacity) || capacity < 1) {
       throw new RangeError("Semaphore capacity must be a positive integer");
     }
@@ -37356,6 +37356,7 @@ var Semaphore = class {
     }
     this.#available = capacity;
     this.#maxPending = maxPending;
+    this.#overflowMessage = overflowMessage;
   }
   get pendingCount() {
     return this.#pending;
@@ -37377,10 +37378,7 @@ var Semaphore = class {
     }
     if (this.#pending >= this.#maxPending) {
       return Promise.reject(
-        new AppError2(
-          "RATE_LIMITED",
-          "Too many paid image requests are already queued"
-        )
+        new AppError("RATE_LIMITED", this.#overflowMessage)
       );
     }
     return new Promise((resolve, reject2) => {
@@ -37454,7 +37452,14 @@ var Semaphore = class {
     };
   }
 };
-var processPaidCallGate = new Semaphore(1, PAID_CALL_MAX_PENDING);
+
+// src/gpt-image/concurrency.ts
+var PAID_CALL_MAX_PENDING = 8;
+var processPaidCallGate = new Semaphore(
+  1,
+  PAID_CALL_MAX_PENDING,
+  "Too many paid image requests are already queued"
+);
 
 // src/gpt-image/process-context.ts
 function createProcessToolContext(options) {
