@@ -1,4 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  spawn,
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -22,6 +26,12 @@ const MAX_QUICK_OUTPUT_BYTES = 64 * 1024;
  * that has ended to do so: a process it left behind may keep the pipe open.
  */
 const END_WAIT_MS = 5_000;
+
+/**
+ * How long taskkill may work. It has to look up the whole tree first, which can
+ * take a while on a busy machine, and stopping it halfway leaves processes behind.
+ */
+const TASKKILL_LIMIT_MS = 60_000;
 
 export interface CodexExecOptions {
   readonly command: CodexCommand;
@@ -168,6 +178,60 @@ function startCodex(
   return child;
 }
 
+interface TreeKill {
+  /** Resolves when the kill has ended, or has run into its limit. */
+  readonly done: Promise<void>;
+  /** Lets this process end even if the kill is still at work. */
+  release(): void;
+}
+
+const FINISHED_KILL: TreeKill = {
+  done: Promise.resolve(),
+  release: () => undefined,
+};
+
+function startTreeKill(pid: number, platform: NodeJS.Platform): TreeKill {
+  // To process.kill, 0 and -1 mean this process's own group and every process.
+  if (!Number.isSafeInteger(pid) || pid <= 1) return FINISHED_KILL;
+  if (platform !== "win32") {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // Already gone, or not a group.
+    }
+    return FINISHED_KILL;
+  }
+  const systemRoot = readSystemVariable(process.env, "SystemRoot");
+  const taskkill =
+    systemRoot === undefined
+      ? "taskkill.exe"
+      : path.join(systemRoot, "System32", "taskkill.exe");
+  let killer: ChildProcess;
+  try {
+    killer = spawn(taskkill, ["/pid", String(pid), "/T", "/F"], {
+      windowsHide: true,
+      shell: false,
+      stdio: "ignore",
+    });
+  } catch {
+    return FINISHED_KILL;
+  }
+  const done = new Promise<void>((resolve) => {
+    const limit = setTimeout(() => {
+      killer.kill("SIGKILL");
+      resolve();
+    }, TASKKILL_LIMIT_MS);
+    limit.unref();
+    const finish = (): void => {
+      clearTimeout(limit);
+      resolve();
+    };
+    killer.on("error", finish);
+    killer.on("close", finish);
+  });
+  return { done, release: () => killer.unref() };
+}
+
 /**
  * Kills a process and everything it started, as far as the system can tell. The
  * process must still be running, and outside Windows it must lead a process
@@ -177,31 +241,7 @@ export async function killProcessTree(
   pid: number,
   platform: NodeJS.Platform = process.platform,
 ): Promise<void> {
-  // To process.kill, 0 and -1 mean this process's own group and every process.
-  if (!Number.isSafeInteger(pid) || pid <= 1) return;
-  if (platform !== "win32") {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // Already gone, or not a group.
-    }
-    return;
-  }
-  const systemRoot = readSystemVariable(process.env, "SystemRoot");
-  const taskkill =
-    systemRoot === undefined
-      ? "taskkill.exe"
-      : path.join(systemRoot, "System32", "taskkill.exe");
-  await new Promise<void>((resolve) => {
-    const killer = spawn(taskkill, ["/pid", String(pid), "/T", "/F"], {
-      windowsHide: true,
-      shell: false,
-      stdio: "ignore",
-      timeout: END_WAIT_MS,
-    });
-    killer.on("error", () => resolve());
-    killer.on("close", () => resolve());
-  }).catch(() => undefined);
+  await startTreeKill(pid, platform).done;
 }
 
 function isRunning(child: ChildProcessWithoutNullStreams): boolean {
@@ -224,27 +264,36 @@ function waitForEnd(
   });
 }
 
+/**
+ * Kills the process tree and waits for its end, but not longer than END_WAIT_MS.
+ * A kill that takes longer goes on by itself.
+ */
 async function stopTree(
   child: ChildProcessWithoutNullStreams,
   ended: Promise<unknown>,
 ): Promise<void> {
-  const stopped = (async () => {
+  const treeKill =
     // After its exit, the pid may already belong to another process.
-    if (child.pid !== undefined && isRunning(child)) {
-      await killProcessTree(child.pid);
-      child.kill("SIGKILL");
-    }
+    child.pid !== undefined && isRunning(child)
+      ? startTreeKill(child.pid, process.platform)
+      : FINISHED_KILL;
+  const stopped = (async () => {
+    await treeKill.done;
+    // The last resort, and never earlier: once the root is gone, taskkill cannot
+    // find what the root started. Does nothing to a process that has ended.
+    child.kill("SIGKILL");
     await ended;
   })();
   await Promise.race([stopped, delay(END_WAIT_MS, undefined, { ref: false })]);
+  treeKill.release();
 }
 
 type EarlyStop = { readonly kind: "aborted" } | { readonly kind: "output_limit" };
 
 /**
  * Waits until the process ends, its time is up or `earlyStop` resolves. In the
- * last two cases the process tree is killed first. Nothing more is read from the
- * process afterwards. Must be called in the same tick as startCodex.
+ * last two cases it returns after stopTree. Nothing more is read from the process
+ * afterwards. Must be called in the same tick as startCodex.
  */
 async function supervise(
   child: ChildProcessWithoutNullStreams,
@@ -346,8 +395,8 @@ class EventReader {
 
 /**
  * Runs `codex exec` once and returns what it reported, however the run ended.
- * Rejects with the signal's reason when cancelled, once the process tree is
- * stopped.
+ * Rejects with the signal's reason when cancelled. A run that is stopped returns
+ * once its process tree is gone, or after END_WAIT_MS while the kill goes on.
  */
 export async function runCodexExec(
   options: CodexExecOptions,

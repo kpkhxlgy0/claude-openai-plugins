@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import childProcess, {
+  spawn,
+  type ChildProcess,
+  type SpawnOptions,
+} from "node:child_process";
 import { getEventListeners, once } from "node:events";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CodexRunFacts } from "../../src/gpt-audio/codex/audit.ts";
 import type { CodexEvent } from "../../src/gpt-audio/codex/events.ts";
@@ -27,6 +39,8 @@ import {
 } from "./helpers/fake-codex.ts";
 
 const onWindows = process.platform === "win32";
+// Some tests replace the exported function, which also changes the import.
+const spawnForReal = spawn;
 
 const PROMPT = [
   'Say "hello" & goodbye',
@@ -73,12 +87,19 @@ function killIfAlive(pid: unknown): void {
   if (typeof pid === "number" && isAlive(pid)) process.kill(pid, "SIGKILL");
 }
 
-async function assertGone(pid: number): Promise<void> {
+async function assertSoon(
+  condition: () => boolean,
+  message: string,
+): Promise<void> {
   const deadline = performance.now() + 5_000;
-  while (isAlive(pid)) {
-    assert.ok(performance.now() < deadline, "a process is still running");
+  while (!condition()) {
+    assert.ok(performance.now() < deadline, message);
     await delay(20);
   }
+}
+
+function assertGone(pid: number): Promise<void> {
+  return assertSoon(() => !isAlive(pid), "a process is still running");
 }
 
 interface FakeRun {
@@ -89,7 +110,13 @@ interface FakeRun {
   /** Runs the fake with the test's prompt and a time limit it does not reach. */
   exec(overrides?: Partial<CodexExecOptions>): Promise<CodexExecResult>;
   assertNeverStarted(): Promise<void>;
-  /** Fails unless the fake and the process that it started are gone soon. */
+  /** Fails if the fake is running at this moment: a run waits for its end. */
+  assertEnded(): Promise<void>;
+  /**
+   * Fails unless the fake and the process that it started are gone soon. Not at
+   * once: Windows ends a process some time after it was told to, and a run can
+   * only wait for the process that it started itself.
+   */
   assertTreeGone(): Promise<void>;
 }
 
@@ -120,6 +147,10 @@ async function withFakeCodex(
           }),
         assertNeverStarted: () =>
           assert.rejects(readRecord(), { code: "ENOENT" }),
+        assertEnded: async () => {
+          const { pid } = await readRecord();
+          assert.ok(!isAlive(pid), "the run did not wait for the fake to end");
+        },
         assertTreeGone: async () => {
           const { pid, grandchildPid } = await readRecord();
           assert.ok(grandchildPid !== null, "the fake started no process");
@@ -201,6 +232,10 @@ test("a run sends the prompt on stdin and returns the events in order", async ()
       assert.ok(!record.argv.some((argument) => argument.includes(line)), line);
     }
     assert.equal(record.hadCodexApiKey, false);
+    assert.equal(
+      await readFile(path.join(fake.directory, "last-message.txt"), "utf8"),
+      "Done.",
+    );
   });
 });
 
@@ -292,7 +327,8 @@ test("a Codex that exits without reading the prompt is no error", async () => {
 
 test("the time limit stops the whole process tree and keeps the events", async () => {
   await withFakeCodex(HANGING, async (fake) => {
-    const result = await fake.exec({ timeoutMs: 300 });
+    const result = await fake.exec({ timeoutMs: 1_000 });
+    await fake.assertEnded();
     assert.deepEqual(result.exit, { kind: "timeout" });
     assert.deepEqual(result.events, EVENTS);
     await fake.assertTreeGone();
@@ -310,6 +346,7 @@ test("cancelling stops the whole process tree and rejects with the reason", asyn
       }),
       (error) => error === reason,
     );
+    await fake.assertEnded();
     await fake.assertTreeGone();
   });
 });
@@ -480,7 +517,7 @@ test("runCodexQuick stops a command at the time limit", async () => {
   });
 });
 
-test("killProcessTree kills a process with its children and never throws", async () => {
+test("killProcessTree kills a process with its children", async () => {
   await withFakeCodex(HANGING, async (fake) => {
     const child = spawn(
       fake.command.file,
@@ -501,11 +538,35 @@ test("killProcessTree kills a process with its children and never throws", async
       await killProcessTree(pid);
       await exited;
       await fake.assertTreeGone();
-      await killProcessTree(pid);
     } finally {
       child.kill("SIGKILL");
     }
   });
+});
+
+test("killProcessTree does not throw when there is no such process", async () => {
+  // Out of reach of both systems, unlike the pid of a process that has ended.
+  await killProcessTree(0x7ffffff0);
+});
+
+test("killProcessTree does nothing for a pid that names no single process", async () => {
+  const spawned = mock.method(childProcess, "spawn", () => assert.fail());
+  const killed = mock.method(process, "kill", () => assert.fail());
+  syncBuiltinESMExports();
+  try {
+    for (const platform of ["win32", "linux"] as const) {
+      // Outside Windows, 1 would become -1: every process there is.
+      for (const pid of [0, 1, -1, -500, 1.5, Number.NaN, Infinity]) {
+        await killProcessTree(pid, platform);
+      }
+    }
+    assert.equal(spawned.mock.callCount(), 0);
+    assert.equal(killed.mock.callCount(), 0);
+  } finally {
+    spawned.mock.restore();
+    killed.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("a location that cmd.exe could misread is refused before anything starts", async () => {
@@ -593,6 +654,89 @@ test("the time limit also stops what a .cmd launcher started", { skip: launcherS
     assert.deepEqual(result.exit, { kind: "timeout" });
     assert.deepEqual(result.events, EVENTS);
     await fake.assertTreeGone();
+  });
+});
+
+/** Waits for the file that its first argument names, then runs the rest. */
+const HELD_COMMAND = `
+  const [gate, file, ...args] = process.argv.slice(1);
+  const timer = setInterval(() => {
+    if (!require("node:fs").existsSync(gate)) return;
+    clearInterval(timer);
+    const { status } = require("node:child_process").spawnSync(file, args);
+    process.exitCode = status;
+  }, 20);
+  setTimeout(() => process.exit(99), 60_000).unref();
+`;
+
+interface HeldTaskkill {
+  readonly process: ChildProcess;
+  /** The process whose tree it is to kill. */
+  readonly rootPid: number;
+}
+
+/** While `run` runs, every taskkill waits for the file `gate` to appear. */
+async function withHeldTaskkill(
+  gate: string,
+  run: (started: readonly HeldTaskkill[]) => Promise<void>,
+): Promise<void> {
+  const started: HeldTaskkill[] = [];
+  const mocked = mock.method(
+    childProcess,
+    "spawn",
+    (file: string, args: readonly string[], options: SpawnOptions) => {
+      if (path.basename(file).toLowerCase() !== "taskkill.exe") {
+        return spawnForReal(file, args, options);
+      }
+      const held = spawnForReal(
+        process.execPath,
+        ["-e", HELD_COMMAND, gate, file, ...args],
+        options,
+      );
+      started.push({ process: held, rootPid: Number(args[1]) });
+      return held;
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    await run(started);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+    for (const held of started) held.process.kill("SIGKILL");
+  }
+}
+
+test("a tree kill that takes long goes on after the run has returned", { skip: launcherSkipReason }, async () => {
+  await withFakeCodex(HANGING, async (fake) => {
+    // Behind a launcher, killing only the root would leave Codex running, and
+    // without the root taskkill could not find it any more.
+    const command = await placeLauncher(fake);
+    const gate = path.join(fake.directory, "gate");
+    await withHeldTaskkill(gate, async (started) => {
+      const result = await fake.exec({ command, timeoutMs: 1_000 });
+      const [taskkill, ...others] = started;
+      assert.ok(taskkill !== undefined && others.length === 0);
+
+      // The run has returned although the tree kill has not got anywhere yet.
+      assert.deepEqual(result.exit, { kind: "timeout" });
+      assert.deepEqual(result.events, EVENTS);
+      assert.ok(isAlive(taskkill.rootPid), "the root was killed on its own");
+      // Only what keeps this process from ending is listed here.
+      const active = process.getActiveResourcesInfo();
+      for (const resource of ["ProcessWrap", "Timeout"]) {
+        assert.ok(!active.includes(resource), `${resource} is still active`);
+      }
+
+      await writeFile(gate, "");
+      await assertSoon(
+        () => taskkill.process.exitCode !== null || taskkill.process.killed,
+        "taskkill did not end",
+      );
+      assert.equal(taskkill.process.exitCode, 0, "taskkill was cut short");
+      await assertGone(taskkill.rootPid);
+      await fake.assertTreeGone();
+    });
   });
 });
 
