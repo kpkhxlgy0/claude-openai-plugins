@@ -24,13 +24,18 @@ export function listIndexedPluginFiles(
 /**
  * Checks out only the Git-index files under `pluginRoot` into `targetRoot`,
  * the way a marketplace install copies a plugin directory without the rest of
- * the repository. Returns the absolute root of the installed plugin.
+ * the repository. Returns the absolute root of the installed plugin, and throws
+ * before creating anything when the index has no files under `pluginRoot`.
  */
 export function checkoutPluginFromIndex(
   projectRoot: string,
   pluginRoot: string,
   targetRoot: string,
 ): string {
+  const indexedPaths = listIndexedPaths(projectRoot, pluginRoot);
+  if (indexedPaths === "") {
+    throw new Error(`no indexed files under plugin root ${pluginRoot}`);
+  }
   const absoluteTarget = path.resolve(targetRoot);
   const prefix = `${absoluteTarget.replaceAll("\\", "/")}/`;
   execFileSync(
@@ -38,7 +43,7 @@ export function checkoutPluginFromIndex(
     ["checkout-index", "-z", "--stdin", `--prefix=${prefix}`],
     {
       cwd: projectRoot,
-      input: listIndexedPaths(projectRoot, pluginRoot),
+      input: indexedPaths,
       stdio: ["pipe", "pipe", "pipe"],
     },
   );

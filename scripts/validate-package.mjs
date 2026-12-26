@@ -12,6 +12,12 @@ import {
   readGitBlobText,
   readGitIndexEntries,
 } from "./git-index.mjs";
+import {
+  PLUGINS,
+  bundleOutfile,
+  esbuildOptions,
+  normalizeBundleText,
+} from "./plugins.mjs";
 
 const projectRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const require = createRequire(import.meta.url);
@@ -25,56 +31,67 @@ const REQUIRED_FILES = [
   "README.zh-CN.md",
   "package-lock.json",
   "package.json",
-  "plugins/gpt-image/.claude-plugin/plugin.json",
-  "plugins/gpt-image/.mcp.json",
-  "plugins/gpt-image/CHANGELOG.md",
-  "plugins/gpt-image/LICENSE",
-  "plugins/gpt-image/README.md",
-  "plugins/gpt-image/README.zh-CN.md",
-  "plugins/gpt-image/THIRD_PARTY_NOTICES.md",
-  "plugins/gpt-image/commands/setup.md",
-  "plugins/gpt-image/dist/server.mjs",
-  "plugins/gpt-image/skills/gpt-image/SKILL.md",
-  "plugins/gpt-image/skills/gpt-image-result-handling/SKILL.md",
   "scripts/build.mjs",
   "scripts/git-index.d.mts",
   "scripts/git-index.mjs",
-  "test/gpt-image/dist/installed-plugin.test.ts",
-  "test/gpt-image/host/claude-host.smoke.ts",
+  "scripts/plugins.d.mts",
+  "scripts/plugins.mjs",
 ];
 
-const TRACKED_DISTRIBUTION_FILES = [
-  ".claude-plugin/marketplace.json",
-  "plugins/gpt-image/.claude-plugin/plugin.json",
-  "plugins/gpt-image/.mcp.json",
-  "plugins/gpt-image/CHANGELOG.md",
-  "plugins/gpt-image/LICENSE",
-  "plugins/gpt-image/README.md",
-  "plugins/gpt-image/README.zh-CN.md",
-  "plugins/gpt-image/THIRD_PARTY_NOTICES.md",
-  "plugins/gpt-image/commands/setup.md",
-  "plugins/gpt-image/dist/server.mjs",
-  "plugins/gpt-image/skills/gpt-image/SKILL.md",
-  "plugins/gpt-image/skills/gpt-image-result-handling/SKILL.md",
+// Relative to each plugin's test root.
+const REQUIRED_PLUGIN_TESTS = [
+  "dist/installed-plugin.test.ts",
+  "host/claude-host.smoke.ts",
 ];
 
-const EXPECTED_MCP = {
-  mcpServers: {
-    images: {
-      command: "node",
-      args: ["${CLAUDE_PLUGIN_ROOT}/dist/server.mjs"],
-      env: {
-        OPENAI_API_KEY: "${user_config.openai_api_key}",
-        OPENAI_BASE_URL: "${user_config.openai_base_url}",
-        OPENAI_ADMIN_KEY: "",
-        OPENAI_ORG_ID: "",
-        OPENAI_PROJECT_ID: "",
-        OPENAI_WEBHOOK_SECRET: "",
-        OPENAI_CUSTOM_HEADERS: "",
-        GPT_IMAGE_WORKSPACE_ROOT: "${CLAUDE_PROJECT_DIR}",
-        GPT_IMAGE_PLUGIN_DATA: "${CLAUDE_PLUGIN_DATA}",
+// What the manifests of each plugin must declare, by plugin name.
+const PLUGIN_EXPECTATIONS = {
+  "gpt-image": {
+    mcp: {
+      mcpServers: {
+        images: {
+          command: "node",
+          args: ["${CLAUDE_PLUGIN_ROOT}/dist/server.mjs"],
+          env: {
+            OPENAI_API_KEY: "${user_config.openai_api_key}",
+            OPENAI_BASE_URL: "${user_config.openai_base_url}",
+            OPENAI_ADMIN_KEY: "",
+            OPENAI_ORG_ID: "",
+            OPENAI_PROJECT_ID: "",
+            OPENAI_WEBHOOK_SECRET: "",
+            OPENAI_CUSTOM_HEADERS: "",
+            GPT_IMAGE_WORKSPACE_ROOT: "${CLAUDE_PROJECT_DIR}",
+            GPT_IMAGE_PLUGIN_DATA: "${CLAUDE_PLUGIN_DATA}",
+          },
+        },
       },
     },
+    userConfig: [
+      {
+        key: "openai_api_key",
+        label: "optional-at-startup sensitive API-key",
+        expected: {
+          type: "string",
+          title: "OpenAI API key",
+          description:
+            "API key used only by the local GPT Image MCP server. Stored in Claude's sensitive plugin configuration.",
+          sensitive: true,
+          required: false,
+        },
+      },
+      {
+        key: "openai_base_url",
+        label: "optional Base URL",
+        expected: {
+          type: "string",
+          title: "OpenAI Base URL",
+          description:
+            "OpenAI or trusted OpenAI-compatible endpoint base URL. The chosen endpoint receives the API key, image prompt, and edit input images. Default: https://api.openai.com/v1",
+          required: false,
+          default: "https://api.openai.com/v1",
+        },
+      },
+    ],
   },
 };
 
@@ -137,7 +154,9 @@ function fail(message) {
 }
 
 const MAX_INDEX_FILE_BYTES = 128 * 1024 * 1024;
-const RELEASE_VERSION = "0.3.0";
+// The root package is private tooling; each plugin carries its own version.
+const ROOT_PACKAGE_NAME = "claude-openai-plugins";
+const ROOT_PACKAGE_VERSION = "0.0.0";
 
 let indexMaterializationSafe = true;
 let indexEntries = [];
@@ -245,18 +264,25 @@ function dependencyLockPath(name) {
   return `node_modules/${name}`;
 }
 
+function isEndpointScannedPluginFile(relativePath) {
+  return PLUGINS.some(
+    ({ root }) =>
+      relativePath === `${root}/.claude-plugin/plugin.json` ||
+      relativePath === `${root}/.mcp.json` ||
+      relativePath === `${root}/CHANGELOG.md` ||
+      relativePath === `${root}/README.md` ||
+      relativePath === `${root}/README.zh-CN.md` ||
+      relativePath.startsWith(`${root}/commands/`) ||
+      relativePath.startsWith(`${root}/skills/`),
+  );
+}
+
 function shouldScanEndpointLiterals(relativePath) {
   return (
     relativePath === ".claude-plugin/marketplace.json" ||
     relativePath === "README.md" ||
     relativePath === "README.zh-CN.md" ||
-    relativePath === "plugins/gpt-image/.claude-plugin/plugin.json" ||
-    relativePath === "plugins/gpt-image/.mcp.json" ||
-    relativePath === "plugins/gpt-image/CHANGELOG.md" ||
-    relativePath === "plugins/gpt-image/README.md" ||
-    relativePath === "plugins/gpt-image/README.zh-CN.md" ||
-    relativePath.startsWith("plugins/gpt-image/commands/") ||
-    relativePath.startsWith("plugins/gpt-image/skills/") ||
+    isEndpointScannedPluginFile(relativePath) ||
     relativePath.startsWith("scripts/") ||
     relativePath.startsWith("src/") ||
     relativePath.startsWith("test/")
@@ -276,12 +302,6 @@ const trackedSet = new Set(tracked);
 for (const relativePath of REQUIRED_FILES) {
   if (!trackedSet.has(relativePath)) {
     fail(`missing required indexed file: ${relativePath}`);
-  }
-}
-
-for (const relativePath of TRACKED_DISTRIBUTION_FILES) {
-  if (!trackedSet.has(relativePath)) {
-    fail(`distribution file must be Git-tracked: ${relativePath}`);
   }
 }
 
@@ -310,10 +330,6 @@ for (const relativePath of tracked) {
   }
 }
 
-if (!trackedSet.has("plugins/gpt-image/dist/server.mjs")) {
-  fail("plugins/gpt-image/dist/server.mjs must be tracked so Git marketplace installs include the runtime entry point");
-}
-
 try {
   const ignoreLines = readIndexedText(".gitignore")
     .split(/\r?\n/)
@@ -328,18 +344,15 @@ try {
   fail("missing or unreadable indexed file: .gitignore");
 }
 
-const [plugin, marketplace, pkg, lock, mcp] = await Promise.all([
-  readJson("plugins/gpt-image/.claude-plugin/plugin.json"),
+const [marketplace, pkg, lock] = await Promise.all([
   readJson(".claude-plugin/marketplace.json"),
   readJson("package.json"),
   readJson("package-lock.json"),
-  readJson("plugins/gpt-image/.mcp.json"),
 ]);
 
-if (!isDeepStrictEqual(mcp, EXPECTED_MCP)) {
-  fail("plugins/gpt-image/.mcp.json must exactly match the supported plugin substitution contract");
+if (pkg.name !== ROOT_PACKAGE_NAME) {
+  fail(`package.json name must be exactly ${ROOT_PACKAGE_NAME}`);
 }
-
 if (pkg.engines?.node !== ">=20") {
   fail(`package.json Node engine must be exactly ">=20"`);
 }
@@ -367,8 +380,8 @@ if (!isDeepStrictEqual(pkg.scripts, REQUIRED_SCRIPTS)) {
 }
 
 const lockRoot = lock.packages?.[""];
-if (pkg.version !== RELEASE_VERSION) {
-  fail(`package.json version must be exactly ${RELEASE_VERSION}`);
+if (pkg.version !== ROOT_PACKAGE_VERSION) {
+  fail(`package.json version must be exactly ${ROOT_PACKAGE_VERSION}`);
 }
 if (lock.version !== pkg.version) {
   fail("package-lock.json version must match package.json");
@@ -400,217 +413,265 @@ for (const [name, expectedVersion] of Object.entries({
   }
 }
 
-if (plugin.name !== "gpt-image") {
-  fail("plugins/gpt-image/.claude-plugin/plugin.json name must be gpt-image");
-}
-if (plugin.version !== pkg.version) {
-  fail("plugins/gpt-image/.claude-plugin/plugin.json version must match package.json");
-}
-if (plugin.author?.name !== "KPK") {
-  fail("plugins/gpt-image/.claude-plugin/plugin.json author must be KPK");
-}
-if (plugin.license !== "MIT") {
-  fail("plugins/gpt-image/.claude-plugin/plugin.json license must be MIT");
-}
-if (
-  !isDeepStrictEqual(plugin.userConfig?.openai_api_key, {
-    type: "string",
-    title: "OpenAI API key",
-    description:
-      "API key used only by the local GPT Image MCP server. Stored in Claude's sensitive plugin configuration.",
-    sensitive: true,
-    required: false,
-  })
-) {
-  fail("plugins/gpt-image/.claude-plugin/plugin.json must define the exact optional-at-startup sensitive API-key configuration");
-}
-if (
-  !isDeepStrictEqual(plugin.userConfig?.openai_base_url, {
-    type: "string",
-    title: "OpenAI Base URL",
-    description:
-      "OpenAI or trusted OpenAI-compatible endpoint base URL. The chosen endpoint receives the API key, image prompt, and edit input images. Default: https://api.openai.com/v1",
-    required: false,
-    default: "https://api.openai.com/v1",
-  })
-) {
-  fail("plugins/gpt-image/.claude-plugin/plugin.json must define the exact optional Base URL configuration");
-}
-
 if (marketplace.name !== "kpk-plugins") {
   fail("marketplace.json name must be kpk-plugins");
 }
 if (marketplace.owner?.name !== "KPK") {
   fail("marketplace.json owner must be KPK");
 }
-if (!Array.isArray(marketplace.plugins) || marketplace.plugins.length !== 1) {
-  fail("marketplace.json must contain exactly one plugin");
+const marketplaceEntries = Array.isArray(marketplace.plugins)
+  ? marketplace.plugins
+  : [];
+const pluginNames = PLUGINS.map((plugin) => plugin.name).sort();
+if (
+  !isDeepStrictEqual(
+    marketplaceEntries.map((entry) => entry?.name).sort(),
+    pluginNames,
+  )
+) {
+  fail(`marketplace.json must list exactly these plugins: ${pluginNames.join(", ")}`);
 }
 
-const marketplacePlugin = marketplace.plugins?.[0];
-if (marketplacePlugin) {
-  if (marketplacePlugin.name !== plugin.name) {
-    fail("marketplace plugin name must match plugins/gpt-image/.claude-plugin/plugin.json");
+function validatePluginFiles(plugin) {
+  for (const testFile of REQUIRED_PLUGIN_TESTS) {
+    const relativePath = `${plugin.testRoot}/${testFile}`;
+    if (!trackedSet.has(relativePath)) {
+      fail(`missing required indexed file: ${relativePath}`);
+    }
   }
-  if (marketplacePlugin.version !== pkg.version) {
-    fail("marketplace plugin version must match package.json");
+
+  const prefix = `${plugin.root}/`;
+  const actualFiles = tracked
+    .filter((relativePath) => relativePath.startsWith(prefix))
+    .map((relativePath) => relativePath.slice(prefix.length));
+  const missing = plugin.distributionFiles.filter(
+    (file) => !actualFiles.includes(file),
+  );
+  const unexpected = actualFiles.filter(
+    (file) => !plugin.distributionFiles.includes(file),
+  );
+  if (missing.length > 0 || unexpected.length > 0) {
+    const differences = [
+      ...(missing.length > 0 ? [`missing: ${missing.join(", ")}`] : []),
+      ...(unexpected.length > 0
+        ? [`unexpected: ${unexpected.join(", ")}`]
+        : []),
+    ];
+    fail(
+      `${plugin.root} must contain exactly its distribution files; ${differences.join("; ")}`,
+    );
   }
-  if (marketplacePlugin.source !== "./plugins/gpt-image") {
-    fail(`marketplace plugin source must be "./plugins/gpt-image"`);
-  }
-  if (marketplacePlugin.author?.name !== "KPK") {
-    fail("marketplace plugin author must be KPK");
-  }
-  if (marketplacePlugin.license !== "MIT") {
-    fail("marketplace plugin license must be MIT");
-  }
-  if (marketplacePlugin.strict !== true) {
-    fail("marketplace plugin must enable strict validation");
+
+  if (!trackedSet.has(bundleOutfile(plugin))) {
+    fail(`${bundleOutfile(plugin)} must be tracked so Git marketplace installs include the runtime entry point`);
   }
 }
 
-let distContents;
-try {
-  distContents = readIndexedText("plugins/gpt-image/dist/server.mjs");
-} catch {
-  fail("could not read indexed plugins/gpt-image/dist/server.mjs");
+function validatePluginVersion(plugin, actualVersion, relativePath) {
+  if (actualVersion !== plugin.version) {
+    fail(`${plugin.name} version must be exactly ${plugin.version} in ${relativePath}`);
+  }
 }
 
-if (distContents !== undefined) {
-  if (Buffer.byteLength(distContents, "utf8") === 0) {
-    fail("plugins/gpt-image/dist/server.mjs must not be empty");
+async function validatePluginMetadata(plugin) {
+  const manifestPath = `${plugin.root}/.claude-plugin/plugin.json`;
+  const mcpPath = `${plugin.root}/.mcp.json`;
+  const entrypointPath = `${plugin.sourceRoot}/index.ts`;
+  const [manifest, mcp] = await Promise.all([
+    readJson(manifestPath),
+    readJson(mcpPath),
+  ]);
+
+  if (manifest.name !== plugin.name) {
+    fail(`${manifestPath} name must be ${plugin.name}`);
+  }
+  validatePluginVersion(plugin, manifest.version, manifestPath);
+  if (manifest.author?.name !== "KPK") {
+    fail(`${manifestPath} author must be KPK`);
+  }
+  if (manifest.license !== "MIT") {
+    fail(`${manifestPath} license must be MIT`);
+  }
+
+  const expectations = PLUGIN_EXPECTATIONS[plugin.name];
+  if (expectations === undefined) {
+    fail(`validate-package.mjs has no manifest expectations for ${plugin.name}`);
   } else {
-    let distValidationRoot;
-    try {
-      distValidationRoot = await mkdtemp(
-        path.join(os.tmpdir(), "gpt-image-index-dist-"),
-      );
-      const distPath = path.join(distValidationRoot, "server.mjs");
-      await writeFile(distPath, distContents);
-
-      try {
-        execFileSync(process.execPath, ["--check", distPath], {
-          cwd: distValidationRoot,
-          stdio: "ignore",
-        });
-      } catch {
-        fail("plugins/gpt-image/dist/server.mjs must pass node --check");
-      }
-
-      try {
-        const analysis = await buildModule({
-          entryPoints: [distPath],
-          bundle: false,
-          write: false,
-          metafile: true,
-          platform: "node",
-          format: "esm",
-          target: "node20",
-          logLevel: "silent",
-        });
-        for (const input of Object.values(analysis.metafile.inputs)) {
-          for (const imported of input.imports) {
-            if (!imported.path.startsWith("node:")) {
-              fail(
-                `plugins/gpt-image/dist/server.mjs contains a non-builtin runtime import: ${imported.path}`,
-              );
-            }
-          }
-        }
-      } catch {
-        fail("plugins/gpt-image/dist/server.mjs must be parseable by esbuild");
-      }
-
-      if (indexMaterializationSafe) {
-        let indexedSourceRoot;
-        try {
-          indexedSourceRoot = await mkdtemp(
-            path.join(os.tmpdir(), "gpt-image-index-source-"),
-          );
-          const prefix = `${path.resolve(indexedSourceRoot).replaceAll("\\", "/")}/`;
-          execFileSync(
-            "git",
-            ["checkout-index", "--all", `--prefix=${prefix}`],
-            {
-              cwd: projectRoot,
-              stdio: ["ignore", "pipe", "pipe"],
-            },
-          );
-          await symlink(
-            path.join(projectRoot, "node_modules"),
-            path.join(indexedSourceRoot, "node_modules"),
-            process.platform === "win32" ? "junction" : "dir",
-          );
-          const rebuilt = await buildModule({
-            absWorkingDir: indexedSourceRoot,
-            stdin: {
-              contents: [
-                'import "./src/gpt-image/index.ts";',
-                'export { inspectImage } from "./src/gpt-image/images/inspect-image.ts";',
-              ].join("\n"),
-              loader: "ts",
-              resolveDir: indexedSourceRoot,
-              sourcefile: "src/gpt-image/bundle-entry.ts",
-            },
-            outfile: path.join(
-              indexedSourceRoot,
-              "plugins",
-              "gpt-image",
-              "dist",
-              "server.mjs",
-            ),
-            platform: "node",
-            format: "esm",
-            target: "node20",
-            bundle: true,
-            packages: "bundle",
-            define: {
-              __BUNDLED_WEBP_WASM__: "true",
-            },
-            sourcemap: false,
-            loader: {
-              ".wasm": "base64",
-            },
-            preserveSymlinks: true,
-            write: false,
-            logLevel: "silent",
-          });
-          const rebuiltBundle = rebuilt.outputFiles?.[0]?.text.replace(
-            /^[\t ]+$/gm,
-            "",
-          );
-          if (rebuiltBundle === undefined || rebuiltBundle !== distContents) {
-            fail(
-              "plugins/gpt-image/dist/server.mjs must match the deterministic build from indexed sources",
-            );
-          }
-        } catch {
-          fail("could not rebuild plugins/gpt-image/dist/server.mjs from indexed sources");
-        } finally {
-          if (indexedSourceRoot !== undefined) {
-            await rm(indexedSourceRoot, { recursive: true, force: true });
-          }
-        }
-      }
-
-      try {
-        const decoderPath = require.resolve(
-          "@jsquash/webp/codec/dec/webp_dec.wasm",
-        );
-        const decoderBase64 = (await readFile(decoderPath)).toString("base64");
-        if (!distContents.includes(decoderBase64)) {
-          fail("plugins/gpt-image/dist/server.mjs is missing the complete embedded WebP decoder WASM");
-        }
-      } catch {
-        fail("could not verify the complete embedded WebP decoder WASM");
-      }
-    } catch {
-      fail("could not materialize indexed plugins/gpt-image/dist/server.mjs for validation");
-    } finally {
-      if (distValidationRoot !== undefined) {
-        await rm(distValidationRoot, { recursive: true, force: true });
+    if (!isDeepStrictEqual(mcp, expectations.mcp)) {
+      fail(`${mcpPath} must exactly match the supported plugin substitution contract`);
+    }
+    for (const { key, label, expected } of expectations.userConfig) {
+      if (!isDeepStrictEqual(manifest.userConfig?.[key], expected)) {
+        fail(`${manifestPath} must define the exact ${label} configuration`);
       }
     }
+  }
+
+  const marketplaceEntry = marketplaceEntries.find(
+    (entry) => entry?.name === plugin.name,
+  );
+  if (marketplaceEntry !== undefined) {
+    validatePluginVersion(
+      plugin,
+      marketplaceEntry.version,
+      ".claude-plugin/marketplace.json",
+    );
+    if (marketplaceEntry.source !== `./${plugin.root}`) {
+      fail(`marketplace plugin ${plugin.name} source must be "./${plugin.root}"`);
+    }
+    if (marketplaceEntry.author?.name !== "KPK") {
+      fail(`marketplace plugin ${plugin.name} author must be KPK`);
+    }
+    if (marketplaceEntry.license !== "MIT") {
+      fail(`marketplace plugin ${plugin.name} license must be MIT`);
+    }
+    if (marketplaceEntry.strict !== true) {
+      fail(`marketplace plugin ${plugin.name} must enable strict validation`);
+    }
+  }
+
+  try {
+    const declaration = /^const SERVER_VERSION = "([^"]*)";$/m.exec(
+      readIndexedText(entrypointPath),
+    );
+    validatePluginVersion(plugin, declaration?.[1], entrypointPath);
+  } catch {
+    fail(`missing or unreadable indexed file: ${entrypointPath}`);
+  }
+}
+
+async function checkOutIndexedSources() {
+  let sourceRoot;
+  try {
+    sourceRoot = await mkdtemp(path.join(os.tmpdir(), "plugin-index-source-"));
+    const prefix = `${path.resolve(sourceRoot).replaceAll("\\", "/")}/`;
+    execFileSync("git", ["checkout-index", "--all", `--prefix=${prefix}`], {
+      cwd: projectRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    await symlink(
+      path.join(projectRoot, "node_modules"),
+      path.join(sourceRoot, "node_modules"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    return sourceRoot;
+  } catch {
+    fail("could not check out the indexed sources to rebuild the plugin bundles");
+    if (sourceRoot !== undefined) {
+      await rm(sourceRoot, { recursive: true, force: true });
+    }
+    return undefined;
+  }
+}
+
+async function validatePluginBundle(plugin, indexedSourceRoot) {
+  const outfile = bundleOutfile(plugin);
+  let distContents;
+  try {
+    distContents = readIndexedText(outfile);
+  } catch {
+    fail(`could not read indexed ${outfile}`);
+    return;
+  }
+  if (Buffer.byteLength(distContents, "utf8") === 0) {
+    fail(`${outfile} must not be empty`);
+    return;
+  }
+
+  let distValidationRoot;
+  try {
+    distValidationRoot = await mkdtemp(
+      path.join(os.tmpdir(), "plugin-index-dist-"),
+    );
+    const distPath = path.join(distValidationRoot, "server.mjs");
+    await writeFile(distPath, distContents);
+
+    try {
+      execFileSync(process.execPath, ["--check", distPath], {
+        cwd: distValidationRoot,
+        stdio: "ignore",
+      });
+    } catch {
+      fail(`${outfile} must pass node --check`);
+    }
+
+    try {
+      const analysis = await buildModule({
+        entryPoints: [distPath],
+        bundle: false,
+        write: false,
+        metafile: true,
+        platform: "node",
+        format: "esm",
+        target: "node20",
+        logLevel: "silent",
+      });
+      for (const input of Object.values(analysis.metafile.inputs)) {
+        for (const imported of input.imports) {
+          if (!imported.path.startsWith("node:")) {
+            fail(
+              `${outfile} contains a non-builtin runtime import: ${imported.path}`,
+            );
+          }
+        }
+      }
+    } catch {
+      fail(`${outfile} must be parseable by esbuild`);
+    }
+  } catch {
+    fail(`could not materialize indexed ${outfile} for validation`);
+  } finally {
+    if (distValidationRoot !== undefined) {
+      await rm(distValidationRoot, { recursive: true, force: true });
+    }
+  }
+
+  if (indexedSourceRoot !== undefined) {
+    try {
+      const rebuilt = await buildModule({
+        ...esbuildOptions(plugin, indexedSourceRoot),
+        outfile: path.join(indexedSourceRoot, outfile),
+        write: false,
+        logLevel: "silent",
+      });
+      const rebuiltText = rebuilt.outputFiles?.[0]?.text;
+      if (
+        rebuiltText === undefined ||
+        normalizeBundleText(rebuiltText) !== distContents
+      ) {
+        fail(`${outfile} must match the deterministic build from indexed sources`);
+      }
+    } catch {
+      fail(`could not rebuild ${outfile} from indexed sources`);
+    }
+  }
+
+  for (const asset of plugin.bundle.embeddedBase64Assets) {
+    try {
+      const assetBase64 = (await readFile(require.resolve(asset))).toString(
+        "base64",
+      );
+      if (!distContents.includes(assetBase64)) {
+        fail(`${outfile} is missing the complete embedded asset ${asset}`);
+      }
+    } catch {
+      fail(`could not verify the complete embedded asset ${asset} in ${outfile}`);
+    }
+  }
+}
+
+const indexedSourceRoot = indexMaterializationSafe
+  ? await checkOutIndexedSources()
+  : undefined;
+try {
+  for (const plugin of PLUGINS) {
+    validatePluginFiles(plugin);
+    await validatePluginMetadata(plugin);
+    await validatePluginBundle(plugin, indexedSourceRoot);
+  }
+} finally {
+  if (indexedSourceRoot !== undefined) {
+    await rm(indexedSourceRoot, { recursive: true, force: true });
   }
 }
 

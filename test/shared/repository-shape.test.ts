@@ -5,6 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { PLUGINS } from "../../scripts/plugins.mjs";
+
 const projectRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 async function json(path: string) {
@@ -32,8 +34,13 @@ test("root marketplace lists gpt-image from its plugin directory", async () => {
 
 test("package scripts and engines match the scaffold contract", async () => {
   const pkg = await json("package.json");
-  assert.equal(pkg.name, "claude-openai-gpt-image");
-  assert.equal(pkg.version, "0.3.0");
+  const lock = await json("package-lock.json");
+  assert.equal(pkg.name, "claude-openai-plugins");
+  assert.equal(pkg.version, "0.0.0");
+  for (const lockIdentity of [lock, lock.packages[""]]) {
+    assert.equal(lockIdentity.name, pkg.name);
+    assert.equal(lockIdentity.version, pkg.version);
+  }
   assert.equal(pkg.private, true);
   assert.equal(pkg.type, "module");
   assert.equal(pkg.engines.node, ">=20");
@@ -68,21 +75,24 @@ test("npm test covers every test file without recursive shell globs", async () =
   }
 });
 
-test("release version is synchronized across source and package metadata", async () => {
-  const [pkg, lock, plugin, marketplace, entrypoint] = await Promise.all([
-    json("package.json"),
-    json("package-lock.json"),
-    json("plugins/gpt-image/.claude-plugin/plugin.json"),
-    json(".claude-plugin/marketplace.json"),
-    readFile("src/gpt-image/index.ts", "utf8"),
-  ]);
+test("each plugin version is synchronized across its manifest, marketplace entry and source", async () => {
+  const marketplace = await json(".claude-plugin/marketplace.json");
+  assert.ok(PLUGINS.length > 0);
+  for (const { name, version, root, sourceRoot } of PLUGINS) {
+    const manifest = await json(`${root}/.claude-plugin/plugin.json`);
+    assert.equal(manifest.version, version, `${name} plugin.json`);
 
-  assert.equal(pkg.version, "0.3.0");
-  assert.equal(lock.version, pkg.version);
-  assert.equal(lock.packages[""].version, pkg.version);
-  assert.equal(plugin.version, pkg.version);
-  assert.equal(marketplace.plugins[0].version, pkg.version);
-  assert.match(entrypoint, /const SERVER_VERSION = "0\.3\.0";/);
+    const entry = marketplace.plugins.find(
+      (candidate: { name: string }) => candidate.name === name,
+    );
+    assert.equal(entry?.version, version, `${name} marketplace entry`);
+
+    const entrypoint = await readFile(`${sourceRoot}/index.ts`, "utf8");
+    assert.ok(
+      entrypoint.includes(`\nconst SERVER_VERSION = "${version}";\n`),
+      `${name} SERVER_VERSION`,
+    );
+  }
 });
 
 test("production entry point delegates process tool-context wiring", async () => {
@@ -96,13 +106,9 @@ test("production entry point delegates process tool-context wiring", async () =>
   assert.doesNotMatch(entrypoint, /processPaidCallGate|paidCallGate\s*:/);
 });
 
-test("marketplace owner is KPK and plugin version matches package", async () => {
+test("marketplace owner and plugin author are KPK", async () => {
   const marketplace = await json(".claude-plugin/marketplace.json");
-  const plugin = await json("plugins/gpt-image/.claude-plugin/plugin.json");
-  const pkg = await json("package.json");
   assert.equal(marketplace.owner.name, "KPK");
-  assert.equal(marketplace.plugins[0].version, pkg.version);
-  assert.equal(plugin.version, pkg.version);
   assert.equal(marketplace.plugins[0].author.name, "KPK");
 });
 
@@ -113,6 +119,8 @@ test("required scaffold files exist", async () => {
     "scripts/build.mjs",
     "scripts/git-index.mjs",
     "scripts/git-index.d.mts",
+    "scripts/plugins.mjs",
+    "scripts/plugins.d.mts",
     "scripts/validate-package.mjs",
     "src/gpt-image/index.ts",
     "plugins/gpt-image/dist/server.mjs",
@@ -164,12 +172,13 @@ test(".gitignore ignores plugin dist contents but allows each dist/server.mjs", 
 });
 
 test("new tests under a test dist directory are not gitignored", () => {
-  assert.notEqual(
+  // 1 means "not ignored"; a fatal Git error is 128 and a failed spawn is null.
+  assert.equal(
     spawnSync(
       "git",
       ["check-ignore", "-q", "test/gpt-image/dist/new-case.test.ts"],
       { cwd: projectRoot },
     ).status,
-    0,
+    1,
   );
 });

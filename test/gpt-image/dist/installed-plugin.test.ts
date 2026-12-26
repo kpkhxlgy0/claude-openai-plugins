@@ -15,6 +15,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
+import { PLUGINS } from "../../../scripts/plugins.mjs";
 import {
   checkoutPluginFromIndex,
   listIndexedPluginFiles,
@@ -23,21 +24,6 @@ import {
 const execFileAsync = promisify(execFile);
 
 const projectRoot = fileURLToPath(new URL("../../..", import.meta.url));
-
-// Everything a marketplace install copies, relative to the plugin root.
-const GPT_IMAGE_DISTRIBUTION_FILES = [
-  ".claude-plugin/plugin.json",
-  ".mcp.json",
-  "CHANGELOG.md",
-  "LICENSE",
-  "README.md",
-  "README.zh-CN.md",
-  "THIRD_PARTY_NOTICES.md",
-  "commands/setup.md",
-  "dist/server.mjs",
-  "skills/gpt-image-result-handling/SKILL.md",
-  "skills/gpt-image/SKILL.md",
-];
 
 const LOSSLESS_WEBP_BASE64 =
   "UklGRhwAAABXRUJQVlA4TA8AAAAvAkAAEAfQ/4gCBiKi/wEA";
@@ -163,9 +149,11 @@ test("Git-index marketplace copy decodes WebP and serves free status without nod
       "installed-copy fixture must be outside the source checkout",
     );
 
+    const definition = PLUGINS.find(({ name }) => name === "gpt-image");
+    assert.ok(definition);
     assert.deepEqual(
       listIndexedPluginFiles(projectRoot, "plugins/gpt-image"),
-      GPT_IMAGE_DISTRIBUTION_FILES,
+      definition.distributionFiles,
     );
     const installedRoot = checkoutPluginFromIndex(
       projectRoot,
@@ -173,7 +161,6 @@ test("Git-index marketplace copy decodes WebP and serves free status without nod
       path.join(temporaryRoot, "checkout"),
     );
     assert.equal(existsSync(path.join(installedRoot, "src")), false);
-    assert.equal(existsSync(path.join(installedRoot, "node_modules")), false);
     assert.equal(
       existsSync(path.join(installedRoot, ".claude-plugin", "marketplace.json")),
       false,

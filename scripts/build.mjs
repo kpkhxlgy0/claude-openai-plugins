@@ -5,58 +5,38 @@ import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
 
+import {
+  PLUGINS,
+  bundleOutfile,
+  esbuildOptions,
+  normalizeBundleText,
+} from "./plugins.mjs";
+
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
-const outfile = join(
-  projectRoot,
-  "plugins",
-  "gpt-image",
-  "dist",
-  "server.mjs",
-);
 const require = createRequire(import.meta.url);
 
-await mkdir(dirname(outfile), { recursive: true });
+for (const plugin of PLUGINS) {
+  const outfile = join(projectRoot, bundleOutfile(plugin));
+  await mkdir(dirname(outfile), { recursive: true });
 
-await build({
-  absWorkingDir: projectRoot,
-  stdin: {
-    contents: [
-      'import "./src/gpt-image/index.ts";',
-      'export { inspectImage } from "./src/gpt-image/images/inspect-image.ts";',
-    ].join("\n"),
-    loader: "ts",
-    resolveDir: projectRoot,
-    sourcefile: "src/gpt-image/bundle-entry.ts",
-  },
-  outfile,
-  platform: "node",
-  format: "esm",
-  target: "node20",
-  bundle: true,
-  packages: "bundle",
-  preserveSymlinks: true,
-  define: {
-    __BUNDLED_WEBP_WASM__: "true",
-  },
-  sourcemap: false,
-  loader: {
-    ".wasm": "base64",
-  },
-});
+  await build({ ...esbuildOptions(plugin, projectRoot), outfile });
 
-const decoderWasmPath = require.resolve(
-  "@jsquash/webp/codec/dec/webp_dec.wasm",
-);
-const decoderWasm = await readFile(decoderWasmPath);
-const decoderBase64 = decoderWasm.toString("base64");
-const bundleText = await readFile(outfile, "utf8");
-const normalizedBundle = bundleText.replace(/^[\t ]+$/gm, "");
-if (normalizedBundle !== bundleText) {
-  await writeFile(outfile, normalizedBundle, "utf8");
+  const bundleText = await readFile(outfile, "utf8");
+  const normalizedBundle = normalizeBundleText(bundleText);
+  if (normalizedBundle !== bundleText) {
+    await writeFile(outfile, normalizedBundle, "utf8");
+  }
+
+  for (const asset of plugin.bundle.embeddedBase64Assets) {
+    const assetBase64 = (await readFile(require.resolve(asset))).toString(
+      "base64",
+    );
+    if (!normalizedBundle.includes(assetBase64)) {
+      throw new Error(
+        `${bundleOutfile(plugin)} is missing the complete embedded asset ${asset}`,
+      );
+    }
+  }
+
+  console.error(`built ${outfile}`);
 }
-
-if (!normalizedBundle.includes(decoderBase64)) {
-  throw new Error("built server is missing the complete embedded WebP decoder WASM");
-}
-
-console.error(`built ${outfile}`);
