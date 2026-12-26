@@ -13,60 +13,16 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import {
+  isolatedClaudeEnvironment,
+  reportsConnected,
+  trustWorkspace,
+} from "../../shared/helpers/claude-host.ts";
 import { checkoutPluginFromIndex } from "../../shared/helpers/plugin-checkout.ts";
 
 const projectRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const smokePluginName = "gpt-image-host-smoke";
 const alternateSmokePluginName = "gpt-image-host-smoke-alternate";
-
-function copyEnvironmentValue(
-  target: NodeJS.ProcessEnv,
-  name: string,
-): void {
-  const value = process.env[name];
-  if (typeof value === "string") {
-    target[name] = value;
-  }
-}
-
-function isolatedClaudeEnvironment(
-  configRoot: string,
-  homeRoot: string,
-  tempRoot: string,
-): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {
-    CLAUDE_CONFIG_DIR: configRoot,
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    HOME: homeRoot,
-    USERPROFILE: homeRoot,
-    TEMP: tempRoot,
-    TMP: tempRoot,
-    TMPDIR: tempRoot,
-    APPDATA: path.join(homeRoot, "AppData", "Roaming"),
-    LOCALAPPDATA: path.join(homeRoot, "AppData", "Local"),
-    XDG_CACHE_HOME: path.join(homeRoot, ".cache"),
-    XDG_CONFIG_HOME: path.join(homeRoot, ".config"),
-    OPENAI_ADMIN_KEY: "host-smoke-sentinel",
-    OPENAI_ORG_ID: "host-smoke-sentinel",
-    OPENAI_PROJECT_ID: "host-smoke-sentinel",
-    OPENAI_WEBHOOK_SECRET: "host-smoke-sentinel",
-    OPENAI_CUSTOM_HEADERS: "host-smoke-sentinel",
-    NO_COLOR: "1",
-  };
-  env[["OPENAI", "API", "KEY"].join("_")] = "host-smoke-sentinel";
-
-  for (const name of [
-    "PATH",
-    "Path",
-    "PATHEXT",
-    "SystemRoot",
-    "WINDIR",
-    "ComSpec",
-  ]) {
-    copyEnvironmentValue(env, name);
-  }
-  return env;
-}
 
 async function setSmokePluginIdentity(
   pluginRoot: string,
@@ -233,33 +189,6 @@ await import("./actual-server.mjs");
   execFileSync(process.execPath, ["--check", serverPath], {
     stdio: ["ignore", "pipe", "pipe"],
   });
-}
-
-// Claude Code skips MCP health checks in untrusted folders. It looks projects
-// up by forward-slash path, so a native Windows path would not match.
-async function trustWorkspace(
-  configRoot: string,
-  workspaceRoot: string,
-): Promise<void> {
-  const projectKey = workspaceRoot.replaceAll(path.sep, "/");
-  const config = {
-    projects: { [projectKey]: { hasTrustDialogAccepted: true } },
-  };
-  await writeFile(
-    path.join(configRoot, ".claude.json"),
-    `${JSON.stringify(config, null, 2)}\n`,
-  );
-}
-
-function reportsConnected(output: string): boolean {
-  const statuses = output
-    .split(/\r?\n/)
-    .map((line) => /^\s*Status:\s*(.*?)\s*$/i.exec(line)?.[1])
-    .filter((value): value is string => value !== undefined);
-  return (
-    statuses.length === 1 &&
-    /^(?:[√✓✔]\s*)?connected$/i.test(statuses[0] ?? "")
-  );
 }
 
 test("MCP status parser accepts only an exact Connected status", () => {

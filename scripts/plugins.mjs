@@ -36,6 +36,33 @@ export const PLUGINS = [
       embeddedBase64Assets: ["@jsquash/webp/codec/dec/webp_dec.wasm"],
     },
   },
+  {
+    name: "gpt-audio",
+    version: "0.1.0",
+    root: "plugins/gpt-audio",
+    sourceRoot: "src/gpt-audio",
+    testRoot: "test/gpt-audio",
+    distributionFiles: [
+      ".claude-plugin/plugin.json",
+      ".mcp.json",
+      "CHANGELOG.md",
+      "LICENSE",
+      "README.md",
+      "README.zh-CN.md",
+      "THIRD_PARTY_NOTICES.md",
+      "commands/setup.md",
+      "dist/server.mjs",
+      "skills/gpt-audio-result-handling/SKILL.md",
+      "skills/gpt-audio/SKILL.md",
+    ],
+    bundle: {
+      entryContents: 'import "./src/gpt-audio/index.ts";',
+      sourcefile: "src/gpt-audio/bundle-entry.ts",
+      define: {},
+      loader: {},
+      embeddedBase64Assets: [],
+    },
+  },
 ];
 
 export function bundleOutfile(plugin) {

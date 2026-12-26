@@ -1,0 +1,16 @@
+{
+  "name": "gpt-audio",
+  "version": "0.1.0",
+  "description": "Generate sound effects, ambience, and instrumental audio into project files through the local Codex CLI's Sound tool.",
+  "author": { "name": "KPK" },
+  "license": "MIT",
+  "keywords": ["audio", "sound", "codex", "mcp"],
+  "userConfig": {
+    "codex_path": {
+      "type": "string",
+      "title": "Codex CLI path",
+      "description": "Optional absolute path to the Codex CLI executable. Leave empty to find codex on PATH.",
+      "required": false
+    }
+  }
+}

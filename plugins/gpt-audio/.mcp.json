@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "audio": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/server.mjs"],
+      "env": {
+        "GPT_AUDIO_CODEX_PATH": "${user_config.codex_path}",
+        "GPT_AUDIO_WORKSPACE_ROOT": "${CLAUDE_PROJECT_DIR}",
+        "GPT_AUDIO_PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}",
+        "NODE_USE_ENV_PROXY": "1"
+      }
+    }
+  }
+}

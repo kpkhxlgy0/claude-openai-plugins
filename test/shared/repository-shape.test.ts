@@ -20,7 +20,7 @@ function git(args: string[]): string {
   }).trim();
 }
 
-test("root marketplace lists gpt-image from its plugin directory", async () => {
+test("root marketplace lists each plugin from its directory, gpt-image first", async () => {
   const marketplace = await json(".claude-plugin/marketplace.json");
   assert.equal(marketplace.name, "kpk-plugins");
   assert.deepEqual(
@@ -28,7 +28,10 @@ test("root marketplace lists gpt-image from its plugin directory", async () => {
       name: p.name,
       source: p.source,
     })),
-    [{ name: "gpt-image", source: "./plugins/gpt-image" }],
+    [
+      { name: "gpt-image", source: "./plugins/gpt-image" },
+      { name: "gpt-audio", source: "./plugins/gpt-audio" },
+    ],
   );
 });
 
@@ -46,10 +49,10 @@ test("package scripts and engines match the scaffold contract", async () => {
   assert.equal(pkg.engines.node, ">=20");
   assert.deepEqual(pkg.scripts, {
     typecheck: "tsc --noEmit",
-    test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts test/gpt-audio/*.test.ts",
+    test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts test/gpt-audio/*.test.ts test/gpt-audio/dist/*.test.ts",
     build: "node scripts/build.mjs",
-    "test:dist": "tsx --test test/gpt-image/dist/*.test.ts",
-    "test:host": "tsx --test test/gpt-image/host/*.smoke.ts",
+    "test:dist": "tsx --test test/gpt-image/dist/*.test.ts test/gpt-audio/dist/*.test.ts",
+    "test:host": "tsx --test test/gpt-image/host/*.smoke.ts test/gpt-audio/host/*.smoke.ts",
     validate: "node scripts/validate-package.mjs",
   });
 });
@@ -71,6 +74,21 @@ test("npm test covers every test file without recursive shell globs", async () =
     assert.ok(
       coveredDirectories.has(path.posix.dirname(file)),
       `npm test does not cover ${file}`,
+    );
+  }
+});
+
+test("the test scripts name the test directories of each plugin", async () => {
+  const { scripts } = await json("package.json");
+  const patternsOf = (script: string): string[] => scripts[script].split(" ");
+  for (const { testRoot } of PLUGINS) {
+    const distTests = `${testRoot}/dist/*.test.ts`;
+    assert.ok(patternsOf("test").includes(`${testRoot}/*.test.ts`), testRoot);
+    assert.ok(patternsOf("test").includes(distTests), testRoot);
+    assert.ok(patternsOf("test:dist").includes(distTests), testRoot);
+    assert.ok(
+      patternsOf("test:host").includes(`${testRoot}/host/*.smoke.ts`),
+      testRoot,
     );
   }
 });
@@ -106,6 +124,17 @@ test("production entry point delegates process tool-context wiring", async () =>
   assert.doesNotMatch(entrypoint, /processPaidCallGate|paidCallGate\s*:/);
 });
 
+test("the gpt-audio entry point delegates process tool-context wiring", async () => {
+  const entrypoint = await readFile("src/gpt-audio/index.ts", "utf8");
+
+  assert.match(
+    entrypoint,
+    /import \{ createProcessToolContext \} from "\.\/process-context\.ts";/,
+  );
+  assert.match(entrypoint, /context: createProcessToolContext\(\{/);
+  assert.doesNotMatch(entrypoint, /Semaphore|\bgate\s*:/);
+});
+
 test("marketplace owner and plugin author are KPK", async () => {
   const marketplace = await json(".claude-plugin/marketplace.json");
   assert.equal(marketplace.owner.name, "KPK");
@@ -124,6 +153,17 @@ test("required scaffold files exist", async () => {
     "scripts/validate-package.mjs",
     "src/gpt-image/index.ts",
     "plugins/gpt-image/dist/server.mjs",
+  ]) {
+    await access(path);
+  }
+});
+
+test("required gpt-audio files exist", async () => {
+  for (const path of [
+    "src/gpt-audio/index.ts",
+    "plugins/gpt-audio/.claude-plugin/plugin.json",
+    "plugins/gpt-audio/.mcp.json",
+    "plugins/gpt-audio/dist/server.mjs",
   ]) {
     await access(path);
   }
@@ -149,6 +189,18 @@ test("plugins/gpt-image/dist/server.mjs is not gitignored and is tracked for mar
     "plugins/gpt-image/dist/server.mjs",
     "plugins/gpt-image/dist/server.mjs must be tracked so Git marketplace installs include the runtime entry point",
   );
+});
+
+test("plugins/gpt-audio/dist/server.mjs is not gitignored and is tracked for marketplace installs", () => {
+  const bundle = "plugins/gpt-audio/dist/server.mjs";
+  // 1 means "not ignored"; a fatal Git error is 128 and a failed spawn is null.
+  assert.equal(
+    spawnSync("git", ["check-ignore", "-q", "--no-index", bundle], {
+      cwd: projectRoot,
+    }).status,
+    1,
+  );
+  assert.equal(git(["ls-files", "--", bundle]), bundle);
 });
 
 test(".gitignore ignores plugin dist contents but allows each dist/server.mjs", async () => {

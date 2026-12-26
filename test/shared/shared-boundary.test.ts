@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -97,11 +96,7 @@ test("the boundary check accepts Node modules and other shared files", () => {
 });
 
 test("shared code never imports from a plugin directory", async () => {
-  const files = (await readdir("src/shared", { recursive: true }))
-    .map((file) => `src/shared/${file.replaceAll("\\", "/")}`)
-    .filter((file) => file.endsWith(".ts"));
-  assert.ok(files.length > 0, "src/shared contains no TypeScript files");
-  for (const file of files) {
+  for (const file of await typeScriptFiles("src/shared")) {
     const found = pluginImports(await readFile(file, "utf8"));
     assert.deepEqual(found, [], `${file} imports ${found.join(", ")}`);
   }
@@ -162,11 +157,9 @@ test("shared code's relative imports stay inside src/shared", async () => {
 });
 
 test("plugins never import each other's sources", async () => {
-  // src/gpt-audio is named here until the plugin has its entry in PLUGINS.
-  const sourceRoots = [
-    ...new Set([...PLUGINS.map(({ sourceRoot }) => sourceRoot), "src/gpt-audio"]),
-  ];
-  for (const sourceRoot of sourceRoots.filter((root) => existsSync(root))) {
+  const sourceRoots = PLUGINS.map(({ sourceRoot }) => sourceRoot);
+  assert.ok(sourceRoots.length > 1);
+  for (const sourceRoot of sourceRoots) {
     const otherRoots = sourceRoots.filter((root) => root !== sourceRoot);
     for (const file of await typeScriptFiles(sourceRoot)) {
       const found = importsInto(file, await readFile(file, "utf8"), otherRoots);

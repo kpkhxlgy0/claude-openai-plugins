@@ -93,6 +93,35 @@ const PLUGIN_EXPECTATIONS = {
       },
     ],
   },
+  "gpt-audio": {
+    mcp: {
+      mcpServers: {
+        audio: {
+          command: "node",
+          args: ["${CLAUDE_PLUGIN_ROOT}/dist/server.mjs"],
+          env: {
+            GPT_AUDIO_CODEX_PATH: "${user_config.codex_path}",
+            GPT_AUDIO_WORKSPACE_ROOT: "${CLAUDE_PROJECT_DIR}",
+            GPT_AUDIO_PLUGIN_DATA: "${CLAUDE_PLUGIN_DATA}",
+            NODE_USE_ENV_PROXY: "1",
+          },
+        },
+      },
+    },
+    userConfig: [
+      {
+        key: "codex_path",
+        label: "optional Codex CLI path",
+        expected: {
+          type: "string",
+          title: "Codex CLI path",
+          description:
+            "Optional absolute path to the Codex CLI executable. Leave empty to find codex on PATH.",
+          required: false,
+        },
+      },
+    ],
+  },
 };
 
 const EXPECTED_RUNTIME_DEPENDENCIES = {
@@ -111,10 +140,10 @@ const EXPECTED_DEV_DEPENDENCIES = {
 
 const REQUIRED_SCRIPTS = {
   typecheck: "tsc --noEmit",
-  test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts test/gpt-audio/*.test.ts",
+  test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts test/gpt-audio/*.test.ts test/gpt-audio/dist/*.test.ts",
   build: "node scripts/build.mjs",
-  "test:dist": "tsx --test test/gpt-image/dist/*.test.ts",
-  "test:host": "tsx --test test/gpt-image/host/*.smoke.ts",
+  "test:dist": "tsx --test test/gpt-image/dist/*.test.ts test/gpt-audio/dist/*.test.ts",
+  "test:host": "tsx --test test/gpt-image/host/*.smoke.ts test/gpt-audio/host/*.smoke.ts",
   validate: "node scripts/validate-package.mjs",
 };
 
@@ -321,6 +350,9 @@ for (const relativePath of tracked) {
   }
   if (/(^|\/)generated-images(?:\/|$)/i.test(relativePath)) {
     fail(`generated images must not be tracked: ${relativePath}`);
+  }
+  if (/(^|\/)generated-audio(?:\/|$)/i.test(relativePath)) {
+    fail(`generated audio must not be tracked: ${relativePath}`);
   }
   // Anchored on purpose: test/<plugin>/dist/ holds tests, not build output.
   if (

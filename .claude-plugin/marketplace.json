@@ -17,6 +17,19 @@
       "category": "development",
       "tags": ["images", "openai", "gpt-image", "mcp"],
       "strict": true
+    },
+    {
+      "name": "gpt-audio",
+      "source": "./plugins/gpt-audio",
+      "description": "Generate sound effects, ambience, and instrumental audio into project files through the local Codex CLI's Sound tool.",
+      "version": "0.1.0",
+      "author": {
+        "name": "KPK"
+      },
+      "license": "MIT",
+      "category": "development",
+      "tags": ["audio", "sound", "codex", "mcp"],
+      "strict": true
     }
   ]
 }

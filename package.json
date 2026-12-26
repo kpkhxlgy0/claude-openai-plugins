@@ -6,10 +6,10 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts test/gpt-audio/*.test.ts",
+    "test": "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts test/gpt-audio/*.test.ts test/gpt-audio/dist/*.test.ts",
     "build": "node scripts/build.mjs",
-    "test:dist": "tsx --test test/gpt-image/dist/*.test.ts",
-    "test:host": "tsx --test test/gpt-image/host/*.smoke.ts",
+    "test:dist": "tsx --test test/gpt-image/dist/*.test.ts test/gpt-audio/dist/*.test.ts",
+    "test:host": "tsx --test test/gpt-image/host/*.smoke.ts test/gpt-audio/host/*.smoke.ts",
     "validate": "node scripts/validate-package.mjs"
   },
   "dependencies": {
