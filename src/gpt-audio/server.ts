@@ -1,0 +1,571 @@
+import { fileURLToPath } from "node:url";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  Protocol,
+  type RequestHandlerExtra,
+} from "@modelcontextprotocol/sdk/shared/protocol.js";
+import {
+  ListToolsRequestSchema,
+  RootsListChangedNotificationSchema,
+  type CallToolResult,
+  type ServerNotification,
+  type ServerRequest,
+  type Tool,
+  type ToolAnnotations,
+} from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { WorkspaceRootRegistry } from "../shared/files/workspace-roots.ts";
+import { formatUntrustedInlineData } from "../shared/untrusted-text.ts";
+import { AppError, ERROR_CODES, toErrorResult } from "./errors.ts";
+import { createSafeLogger, type SafeLogger } from "./logger.ts";
+import {
+  fetchAudioResultSchema,
+  generateAudioSchema,
+  statusSchema,
+} from "./schemas.ts";
+import { fetchAudioResult } from "./tools/fetch.ts";
+import { generateAudio } from "./tools/generate.ts";
+import {
+  buildFailureOutput,
+  toMcpResult,
+  type AudioFailureOutput,
+  type AudioSuccessOutput,
+} from "./tools/result.ts";
+import { getStatus, type StatusOutput } from "./tools/status.ts";
+import type { JobEvent, ToolCall, ToolContext } from "./tools/types.ts";
+
+const ROOTS_REQUEST_TIMEOUT_MS = 2_000;
+
+const rawCallToolRequestSchema = z.object({
+  method: z.literal("tools/call"),
+  params: z.object({
+    name: z.string(),
+    arguments: z.unknown().optional(),
+  }),
+});
+
+const countSchema = z.int().nonnegative();
+
+// A client discards a result that does not match the advertised schema, even one
+// that has been paid for. So each schema has to have exactly the type that its tool
+// returns: `satisfies` checks one direction, and the use of the types derived from
+// the schemas the other.
+const failureOutputSchema = z.strictObject({
+  isError: z.literal(true),
+  code: z.enum(ERROR_CODES),
+  message: z.string(),
+  generation_calls: countSchema.nullable(),
+  task_id: z.string().nullable(),
+  recoverable: z.boolean(),
+  codex_message: z.string().nullable(),
+}) satisfies z.ZodType<AudioFailureOutput>;
+
+const audioOutputSchema = z.strictObject({
+  relative_path: z.string(),
+  absolute_path: z.string(),
+  format: z.literal("wav"),
+  size_bytes: countSchema,
+  sha256: z.string(),
+  sample_rate_hz: countSchema,
+  bits_per_sample: countSchema,
+  channels: countSchema,
+  duration_seconds: z.number().nonnegative(),
+  requested_seconds: z.number().positive(),
+  peak_dbfs: z.number().nullable(),
+  seed: countSchema,
+  task_id: z.string(),
+  generation_calls: countSchema,
+  codex_version: z.string().nullable(),
+  warnings: z.array(
+    z.enum([
+      "DURATION_MISMATCH",
+      "LOW_PEAK",
+      "TEMP_CLEANUP_PENDING",
+      "CODEX_VERSION_UNTESTED",
+    ]),
+  ),
+}) satisfies z.ZodType<AudioSuccessOutput>;
+
+const statusOutputSchema = z.strictObject({
+  codex_found: z.boolean(),
+  codex_version: z.string().nullable(),
+  tested_codex_version: z.string(),
+  login_method: z.enum(["chatgpt", "api_key", "none", "unknown"]),
+  codex_path_configured: z.boolean(),
+  invalid_settings: z.array(z.string()),
+  workspace_roots: z.array(z.string()),
+  default_relative_output_dir: z.string(),
+  journal_readable: z.boolean(),
+  recent_runs: z.array(
+    z.strictObject({
+      started_at: z.string(),
+      tool: z.enum(["generate_audio", "fetch_audio_result"]),
+      outcome: z.enum(["ok", "cancelled", "unknown", ...ERROR_CODES]),
+      generation_calls: countSchema.nullable(),
+      task_id: z.string().nullable(),
+      recoverable: z.boolean(),
+    }),
+  ),
+  server_version: z.string(),
+}) satisfies z.ZodType<StatusOutput>;
+
+type AdvertisedAudio =
+  | z.output<typeof audioOutputSchema>
+  | z.output<typeof failureOutputSchema>;
+type AdvertisedStatus = z.output<typeof statusOutputSchema>;
+
+/**
+ * A rule that JSON Schema cannot express, in the words with which the input schema
+ * refuses `example`. This way, no limit is written down twice.
+ */
+function ruleBrokenBy(schema: z.ZodType, example: unknown): string {
+  const issue = schema.safeParse(example).error?.issues[0];
+  if (issue === undefined) throw new Error("The example breaks no rule");
+  return issue.message;
+}
+
+function rangeOf({ minValue, maxValue }: z.ZodNumber): string {
+  return `from ${minValue} to ${maxValue}`;
+}
+
+const { shape } = generateAudioSchema;
+
+const OUTPUT_RULES =
+  "output_path, if given, must end in .wav, lie inside a workspace root and not exist yet; workspace_root is only needed if there are several.";
+
+const STATUS_DESCRIPTION = [
+  "Report how Codex is set up, the workspace roots and what the last runs did.",
+  "Generates nothing and starts no Codex run, so it costs no quota.",
+  "In recent_runs, the outcome unknown means that the run is still going or was interrupted, and generation_calls null or unknown means that it may have spent quota.",
+].join(" ");
+
+const GENERATE_DESCRIPTION = [
+  "Have Codex generate one sound with the Sound tool of the user's ChatGPT plan and save it as a new WAV file.",
+  "Every call makes exactly one generation and spends the user's quota for it, so get the user's consent to this particular call first.",
+  "Never repeat a call because it failed or was interrupted.",
+  "On failure, read generation_calls, task_id and recoverable in the result: if recoverable is true, use fetch_audio_result with that task_id instead of generating again.",
+  "After an interrupted call, use get_status to see what the run did.",
+  `Input: ${ruleBrokenBy(shape.description, "x".repeat(100_000))};`,
+  `${ruleBrokenBy(shape.seconds, 0.15)}, ${rangeOf(shape.seconds)};`,
+  `seed, if given, must be an integer ${rangeOf(shape.seed.unwrap())};`,
+  OUTPUT_RULES,
+].join(" ");
+
+const FETCH_DESCRIPTION = [
+  "Save the sound of an earlier generation as a new WAV file without generating it again, for example because its download failed.",
+  "Accepts only the task_id of a sound that generate_audio of this plugin has generated.",
+  "Spends no Sound generation, but starts one Codex run.",
+  `Input: ${OUTPUT_RULES}`,
+].join(" ");
+
+const STATUS_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const satisfies ToolAnnotations;
+
+const AUDIO_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+} as const satisfies ToolAnnotations;
+
+function objectJsonSchema(
+  schema: z.ZodType,
+  io: "input" | "output",
+): Tool["inputSchema"] {
+  const { $schema, ...jsonSchema } = z.toJSONSchema(schema, {
+    target: "draft-7",
+    io,
+  });
+  return jsonSchema as Tool["inputSchema"];
+}
+
+function outputJsonSchema(
+  successSchema: z.ZodType,
+): NonNullable<Tool["outputSchema"]> {
+  return {
+    type: "object",
+    oneOf: [
+      objectJsonSchema(successSchema, "output"),
+      objectJsonSchema(failureOutputSchema, "output"),
+    ],
+  };
+}
+
+const TOOLS: Tool[] = [
+  {
+    name: "get_status",
+    title: "Get GPT Audio status",
+    description: STATUS_DESCRIPTION,
+    inputSchema: objectJsonSchema(statusSchema, "input"),
+    outputSchema: outputJsonSchema(statusOutputSchema),
+    annotations: STATUS_ANNOTATIONS,
+  },
+  {
+    name: "generate_audio",
+    title: "Generate a sound",
+    description: GENERATE_DESCRIPTION,
+    inputSchema: objectJsonSchema(generateAudioSchema, "input"),
+    outputSchema: outputJsonSchema(audioOutputSchema),
+    annotations: AUDIO_ANNOTATIONS,
+  },
+  {
+    name: "fetch_audio_result",
+    title: "Fetch a generated sound again",
+    description: FETCH_DESCRIPTION,
+    inputSchema: objectJsonSchema(fetchAudioResultSchema, "input"),
+    outputSchema: outputJsonSchema(audioOutputSchema),
+    annotations: AUDIO_ANNOTATIONS,
+  },
+];
+
+type CallExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
+
+/** The tool calls that have not settled yet. */
+export class RunningCalls {
+  readonly #calls = new Set<Promise<void>>();
+
+  /** Returns the same promise. */
+  track<T>(call: Promise<T>): Promise<T> {
+    const remove = (): void => void this.#calls.delete(settled);
+    const settled = call.then(remove, remove);
+    this.#calls.add(settled);
+    return call;
+  }
+
+  /** Resolves when all of them have settled, but at the latest after `limitMs`. */
+  async settled(limitMs: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, limitMs);
+    });
+    await Promise.race([Promise.all(this.#calls), limit]);
+    clearTimeout(timer);
+  }
+}
+
+export interface AudioServerDependencies {
+  readonly context: ToolContext;
+  readonly logger?: SafeLogger;
+  readonly environmentRoot?: string;
+  /** Lets the caller wait for the tool calls that closing the server cancels. */
+  readonly runningCalls?: RunningCalls;
+}
+
+function fileRootPath(uri: string): string | undefined {
+  try {
+    const value = new URL(uri);
+    if (
+      value.protocol !== "file:" ||
+      value.username !== "" ||
+      value.password !== "" ||
+      value.search !== "" ||
+      value.hash !== "" ||
+      (value.hostname !== "" && value.hostname !== "localhost")
+    ) {
+      return undefined;
+    }
+    return fileURLToPath(value);
+  } catch {
+    return undefined;
+  }
+}
+
+async function validateRootPaths(
+  candidates: readonly string[],
+): Promise<readonly string[]> {
+  const validated: string[] = [];
+  for (const candidate of candidates) {
+    const registry = new WorkspaceRootRegistry();
+    try {
+      await registry.replace([candidate]);
+      const root = registry.list()[0];
+      if (root !== undefined) {
+        validated.push(root.canonicalPath);
+      }
+    } catch {
+      // Invalid, missing, and non-directory roots are ignored individually.
+    }
+  }
+  return validated;
+}
+
+/** Undefined for a client that has not asked for progress. */
+function progressSender({
+  _meta,
+  sendNotification,
+}: CallExtra): ToolCall["progress"] {
+  const progressToken = _meta?.progressToken;
+  if (progressToken === undefined) return undefined;
+  let progress = 0;
+  return (message) => {
+    progress += 1;
+    sendNotification({
+      method: "notifications/progress",
+      params: { progressToken, progress, message },
+    }).catch(() => {
+      // The client may be gone. Unhandled, this would end the process in the
+      // middle of a paid run.
+    });
+  };
+}
+
+function logJobEvent(logger: SafeLogger, event: JobEvent): void {
+  switch (event.kind) {
+    case "codex_start":
+    case "codex_exit":
+      logger.log(event.kind, { phase: "codex" });
+      break;
+    case "generation_seen":
+      logger.log(event.kind, {
+        phase: "codex",
+        generationCalls: event.generationCalls,
+      });
+      break;
+    case "download_done":
+      logger.log(event.kind, { phase: "download" });
+      break;
+    case "publish_done":
+      logger.log(event.kind, { phase: "publish" });
+      break;
+  }
+}
+
+function runLines(status: AdvertisedStatus): string[] {
+  if (!status.journal_readable) {
+    return [
+      "recent_runs: unknown, because the run journal could not be read; there may have been runs",
+    ];
+  }
+  if (status.recent_runs.length === 0) return ["recent_runs: none"];
+  return [
+    "recent_runs, newest first:",
+    ...status.recent_runs.map((run) => {
+      const fields = {
+        ...run,
+        generation_calls: run.generation_calls ?? "unknown",
+        task_id: run.task_id ?? "none",
+      };
+      return `- ${Object.entries(fields)
+        .map(([name, value]) => `${name}: ${value}`)
+        .join(", ")}`;
+    }),
+  ];
+}
+
+function statusText(status: AdvertisedStatus): string {
+  const roots = status.workspace_roots.map(formatUntrustedInlineData);
+  return [
+    `codex_found: ${status.codex_found}`,
+    `codex_version: ${status.codex_version ?? "unknown"}`,
+    `tested_codex_version: ${status.tested_codex_version}`,
+    `login_method: ${status.login_method}`,
+    `codex_path_configured: ${status.codex_path_configured}`,
+    `invalid_settings: ${status.invalid_settings.join(", ") || "none"}`,
+    `workspace_roots: ${roots.join(", ") || "none"}`,
+    `default_relative_output_dir: ${status.default_relative_output_dir}`,
+    `server_version: ${status.server_version}`,
+    `journal_readable: ${status.journal_readable}`,
+    ...runLines(status),
+  ].join("\n");
+}
+
+/**
+ * The MCP server with its three tools. Closing it cancels the calls that are
+ * running, which stops their Codex.
+ */
+export function createAudioServer(
+  dependencies: AudioServerDependencies,
+): McpServer {
+  const {
+    environmentRoot,
+    logger = createSafeLogger(),
+    runningCalls = new RunningCalls(),
+  } = dependencies;
+  const context: ToolContext = {
+    ...dependencies.context,
+    observe: (event) => {
+      logJobEvent(logger, event);
+      dependencies.context.observe?.(event);
+    },
+  };
+  const server = new McpServer({
+    name: "gpt-audio",
+    version: context.serverVersion,
+  });
+
+  let synchronizationStarted = false;
+  let synchronization = Promise.resolve();
+  const synchronizeRoots = async (): Promise<void> => {
+    const candidates: string[] = [];
+    if (environmentRoot !== undefined) {
+      candidates.push(environmentRoot);
+    }
+
+    const rootCapability = server.server.getClientCapabilities()?.roots;
+    if (rootCapability === undefined) {
+      logger.log("roots_unavailable", { phase: "roots" });
+    } else {
+      try {
+        const published = await server.server.listRoots(undefined, {
+          timeout: ROOTS_REQUEST_TIMEOUT_MS,
+        });
+        for (const root of published.roots) {
+          const rootPath = fileRootPath(root.uri);
+          if (rootPath !== undefined) {
+            candidates.push(rootPath);
+          }
+        }
+      } catch (error) {
+        logger.log("roots_unavailable", {
+          phase: "roots",
+          code: toErrorResult(error).code,
+        });
+      }
+    }
+
+    const validated = await validateRootPaths(candidates);
+    try {
+      await context.roots.replace(validated);
+      logger.log("roots_sync", {
+        phase: "roots",
+        rootCount: context.roots.list().length,
+      });
+    } catch (error) {
+      logger.log("server_error", {
+        phase: "roots",
+        code: toErrorResult(error).code,
+      });
+    }
+  };
+
+  const queueRootSynchronization = (): Promise<void> => {
+    synchronizationStarted = true;
+    synchronization = synchronization.then(synchronizeRoots, synchronizeRoots);
+    return synchronization;
+  };
+
+  const waitForRootSynchronization = (): Promise<void> =>
+    synchronizationStarted ? synchronization : queueRootSynchronization();
+
+  const toResult = (output: AdvertisedAudio): CallToolResult => {
+    if ("isError" in output) {
+      logger.log("tool_error", { phase: "tool", code: output.code });
+    }
+    return toMcpResult(output);
+  };
+
+  /** For a call that has not started anything. */
+  const refuse = (message: string): CallToolResult =>
+    toResult(
+      buildFailureOutput({
+        error: new AppError("INVALID_INPUT", message),
+        generationCalls: 0,
+        taskId: null,
+        recoverable: false,
+      }),
+    );
+  const refuseInput = (): CallToolResult =>
+    refuse("Audio tool input is invalid");
+
+  const runStatus = async (input: unknown): Promise<CallToolResult> => {
+    if (!statusSchema.safeParse(input === undefined ? {} : input).success) {
+      return refuseInput();
+    }
+    await waitForRootSynchronization();
+    const status: AdvertisedStatus = await getStatus(context);
+    return {
+      content: [{ type: "text", text: statusText(status) }],
+      structuredContent: status,
+    };
+  };
+
+  /** Rejects only when the call is cancelled, with the signal's reason. */
+  const runAudioTool = async <Input>(
+    schema: z.ZodType<Input>,
+    tool: (
+      input: Input,
+      context: ToolContext,
+      call: ToolCall,
+    ) => Promise<AdvertisedAudio>,
+    input: unknown,
+    extra: CallExtra,
+  ): Promise<CallToolResult> => {
+    const { signal } = extra;
+    const parsed = schema.safeParse(input);
+    if (!parsed.success) return refuseInput();
+    await waitForRootSynchronization();
+    signal.throwIfAborted();
+    const progress = progressSender(extra);
+    let output: AdvertisedAudio;
+    try {
+      output = await tool(parsed.data, context, {
+        signal,
+        ...(progress === undefined ? {} : { progress }),
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      // The tools reject for no other reason, so nobody knows how far it got.
+      output = buildFailureOutput({
+        error,
+        generationCalls: null,
+        taskId: null,
+        recoverable: false,
+      });
+    }
+    return toResult(output);
+  };
+
+  const callTool = async (
+    { params }: z.output<typeof rawCallToolRequestSchema>,
+    extra: CallExtra,
+  ): Promise<CallToolResult> => {
+    const { name, arguments: input } = params;
+    switch (name) {
+      case "get_status":
+        return runStatus(input);
+      case "generate_audio":
+        return runAudioTool(generateAudioSchema, generateAudio, input, extra);
+      case "fetch_audio_result":
+        return runAudioTool(
+          fetchAudioResultSchema,
+          fetchAudioResult,
+          input,
+          extra,
+        );
+      default:
+        return refuse("Requested audio tool is not available");
+    }
+  };
+
+  // SDK 1.30 cannot advertise a choice between two output schemas, and answers
+  // invalid input itself. So the tools are not registered with registerTool, and
+  // the handler of tools/call is set without the checks that Server adds to it.
+  server.server.registerCapabilities({ tools: {} });
+  server.server.setRequestHandler(ListToolsRequestSchema, () => ({
+    tools: TOOLS,
+  }));
+  Reflect.apply(Protocol.prototype.setRequestHandler, server.server, [
+    rawCallToolRequestSchema,
+    (request: z.output<typeof rawCallToolRequestSchema>, extra: CallExtra) =>
+      runningCalls.track(callTool(request, extra)),
+  ]);
+
+  server.server.oninitialized = () => {
+    void queueRootSynchronization();
+  };
+  server.server.setNotificationHandler(
+    RootsListChangedNotificationSchema,
+    async () => queueRootSynchronization(),
+  );
+
+  logger.log("server_start", {
+    phase: "startup",
+    rootCount: context.roots.list().length,
+    toolCount: TOOLS.length,
+  });
+  return server;
+}
