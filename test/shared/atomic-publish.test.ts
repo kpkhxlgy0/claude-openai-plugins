@@ -5,7 +5,9 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -200,6 +202,72 @@ test("publishBytes reports a destination that appears at link time and cleans up
       isAppError("OUTPUT_EXISTS", "Output path already exists"),
     );
     assert.deepEqual(await readdir(output.parentPath), []);
+  });
+});
+
+test("publishBytes rechecks the parent after validation and never links through a swapped directory", async (t) => {
+  await withWorkspace(async (paths) => {
+    const output = await paths.resolveOutput("swapped/result.bin");
+    const movedInside = path.join(output.root.canonicalPath, "swapped-original");
+    const outside = await mkdtemp(path.join(tmpdir(), "atomic-publish-outside-"));
+    try {
+      const defaults = resolvePublicationOperations();
+      let linkCalls = 0;
+      let swapFailure: unknown;
+
+      const failure = await publishBytes(
+        {
+          output,
+          bytes: BYTES,
+          tempPrefix: TEMP_PREFIX,
+          async validateStored() {
+            await rename(output.parentPath, movedInside);
+            try {
+              await symlink(
+                outside,
+                output.parentPath,
+                process.platform === "win32" ? "junction" : "dir",
+              );
+            } catch (error) {
+              await rename(movedInside, output.parentPath);
+              swapFailure = error;
+              throw error;
+            }
+          },
+        },
+        resolvePublicationOperations({
+          async createPublicationLink(tempPath, finalPath) {
+            linkCalls += 1;
+            await defaults.createPublicationLink(tempPath, finalPath);
+          },
+        }),
+      ).then(
+        () => assert.fail("Expected the swapped parent to be rejected"),
+        (error: unknown) => error,
+      );
+      if (swapFailure !== undefined) {
+        const code = (swapFailure as NodeJS.ErrnoException).code;
+        if (code === "EPERM" || code === "EACCES" || code === "ENOTSUP") {
+          t.skip(`directory links unavailable: ${code}`);
+          return;
+        }
+        throw swapFailure;
+      }
+
+      isAppError(
+        "PATH_OUTSIDE_WORKSPACE",
+        "Output parent contains an unsafe path component",
+      )(failure);
+      assert.equal(linkCalls, 0);
+      assert.deepEqual(await readdir(outside), []);
+      // Cleanup uses the original path, which now leads outside, so the
+      // temporary file stays behind in the moved directory. Nothing else does.
+      const [tempName = "", ...others] = await readdir(movedInside);
+      assert.equal(tempName.startsWith(TEMP_PREFIX), true);
+      assert.deepEqual(others, []);
+    } finally {
+      await rm(outside, { recursive: true, force: true, maxRetries: 3 });
+    }
   });
 });
 

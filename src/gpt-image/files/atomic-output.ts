@@ -58,9 +58,9 @@ async function inspectProviderSnapshot(
     if (error instanceof AppError && error.code === "INPUT_FILE_INVALID") {
       // Only plugin-defined format names reach the message, never provider
       // text. `detected` comes from the plugin's own signature check, and
-      // `format` is caller input that assertOutputExtension has already
-      // restricted to the five format names before any provider bytes are
-      // decoded.
+      // `format` is caller input already restricted to the five format names
+      // before any provider bytes are decoded: allowedExtensions returns an
+      // empty list for any other value, so the extension check rejects it.
       const detected = detectOutputImageFormat(storedBytes);
       if (detected !== undefined && detected !== format) {
         throw new AppError(
