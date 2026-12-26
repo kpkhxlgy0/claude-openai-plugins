@@ -4,10 +4,13 @@ const MIN_FENCE_LENGTH = 3;
 
 /**
  * A one-line JSON code block. Its fence is longer than any run of backticks in
- * the JSON, so nothing in there can close it.
+ * the JSON, so nothing in there can close it. JSON may hold U+2028 and U+2029 as
+ * they are, but some readers take them for line breaks, so they are escaped.
  */
 function jsonBlock(value: unknown): string {
-  const json = JSON.stringify(value);
+  const json = JSON.stringify(value)
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
   const longestRun = Math.max(0, ...(json.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(Math.max(MIN_FENCE_LENGTH, longestRun + 1));
   return `${fence}json\n${json}\n${fence}`;
