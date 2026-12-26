@@ -34,7 +34,7 @@ async function withTempRoots(
   }
 }
 
-test("assertPortableRelativePath accepts ordinary relative image paths", () => {
+test("assertPortableRelativePath accepts ordinary relative paths", () => {
   assert.equal(assertPortableRelativePath("images/out.png"), undefined);
   assert.equal(assertPortableRelativePath(".claude/generated-images/gpt-image/a.png"), undefined);
   assert.equal(assertPortableRelativePath("folder/sub/file.webp"), undefined);

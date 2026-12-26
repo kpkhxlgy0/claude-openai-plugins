@@ -6,8 +6,8 @@ All notable changes to this plugin are documented in this file.
 
 ### Changed
 
-- This repository now hosts more than one plugin in the `kpk-plugins` marketplace. `gpt-image` moved to `plugins/gpt-image/`, and the marketplace entry points to `./plugins/gpt-image`. An installed copy contains only that directory: the manifest, the MCP configuration, the skills, the command, the prebuilt server and these documents.
-- Workspace and path rules, no-overwrite publication, the bounded request gate, and the error and logging foundations now live in code shared with other plugins in this repository. Tool names, inputs, results, defaults, error codes and messages are unchanged.
+- The repository is now laid out to hold more than one plugin in the `kpk-plugins` marketplace; `gpt-image` is the only one in this release. `gpt-image` moved to `plugins/gpt-image/`, and the marketplace entry points to `./plugins/gpt-image`. An installed copy contains only that directory: the manifest, the MCP configuration, the skills, the command, the prebuilt server and these documents.
+- Workspace and path rules, no-overwrite publication, the bounded request gate, and the error and logging foundations now live in `src/shared/`, separate from the plugin's own code, so other plugins in this repository can use them. Tool names, inputs, results, defaults, error codes and messages are unchanged.
 
 ### Verification
 

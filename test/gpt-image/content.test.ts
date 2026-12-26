@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { PLUGINS } from "../../scripts/plugins.mjs";
+
 const CONTENT_FILES = [
   "skills/gpt-image/SKILL.md",
   "skills/gpt-image-result-handling/SKILL.md",
@@ -777,11 +779,14 @@ test("legal and release files identify the release without unsupported verificat
     layoutReleaseStart < releaseStart,
     "CHANGELOG.md 0.3.1 release section must precede the 0.3.0 release",
   );
+  const layoutRelease = changelog.slice(layoutReleaseStart, releaseStart);
   assertIncludesAll(
-    changelog.slice(layoutReleaseStart, releaseStart),
+    layoutRelease,
     ["`plugins/gpt-image/`", "`kpk-plugins`"],
     "CHANGELOG.md 0.3.1 release section",
   );
+  assert.match(layoutRelease, /no paid image API call/i);
+  assert.match(layoutRelease, /no live provider verification/i);
   assert.match(changelog, /API key.{0,100}(?:optional|not required).{0,120}(?:startup|manifest)/is);
   assert.ok(
     changelog.includes(
@@ -805,6 +810,13 @@ test("legal and release files identify the release without unsupported verificat
     `${notices}\n${changelog}`,
     /(?:live provider|production endpoint).{0,40}(?:verified|tested successfully)/i,
   );
+});
+
+test("the newest CHANGELOG section is for the current plugin version", async () => {
+  const definition = PLUGINS.find(({ name }) => name === "gpt-image");
+  assert.ok(definition);
+  const newest = /^## \[(\d+\.\d+\.\d+)\]/m.exec(await text("CHANGELOG.md"));
+  assert.equal(newest?.[1], definition.version);
 });
 
 test("user-facing content contains no secret-shaped values or unsupported claims", async () => {
