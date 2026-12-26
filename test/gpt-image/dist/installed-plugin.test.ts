@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   access,
   mkdir,
@@ -14,9 +15,30 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
+import {
+  checkoutPluginFromIndex,
+  listIndexedPluginFiles,
+} from "../../shared/helpers/plugin-checkout.ts";
+
 const execFileAsync = promisify(execFile);
 
 const projectRoot = fileURLToPath(new URL("../../..", import.meta.url));
+
+// Everything a marketplace install copies, relative to the plugin root.
+const GPT_IMAGE_DISTRIBUTION_FILES = [
+  ".claude-plugin/plugin.json",
+  ".mcp.json",
+  "CHANGELOG.md",
+  "LICENSE",
+  "README.md",
+  "README.zh-CN.md",
+  "THIRD_PARTY_NOTICES.md",
+  "commands/setup.md",
+  "dist/server.mjs",
+  "skills/gpt-image-result-handling/SKILL.md",
+  "skills/gpt-image/SKILL.md",
+];
+
 const LOSSLESS_WEBP_BASE64 =
   "UklGRhwAAABXRUJQVlA4TA8AAAAvAkAAEAfQ/4gCBiKi/wEA";
 
@@ -40,34 +62,6 @@ function parseJsonRpcLine(line: string): JsonRpcMessage {
       message.error !== undefined,
   );
   return message;
-}
-
-function trackedFiles(): readonly string[] {
-  return execFileSync("git", ["ls-files", "-z", "--", "."], {
-    cwd: projectRoot,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  })
-    .split("\0")
-    .filter(Boolean)
-    .map((file) => file.replaceAll("\\", "/"));
-}
-
-async function copyTrackedPlugin(targetRoot: string): Promise<readonly string[]> {
-  const files = trackedFiles();
-  assert.ok(files.includes("dist/server.mjs"));
-  assert.ok(files.includes(".mcp.json"));
-  assert.equal(
-    files.some((file) => /(^|\/)node_modules(?:\/|$)/i.test(file)),
-    false,
-  );
-
-  const prefix = `${path.resolve(targetRoot).replaceAll("\\", "/")}/`;
-  execFileSync("git", ["checkout-index", "--all", `--prefix=${prefix}`], {
-    cwd: projectRoot,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  return files;
 }
 
 function sanitizedEnvironment(
@@ -144,13 +138,11 @@ test("Git-index marketplace copy decodes WebP and serves free status without nod
   const temporaryRoot = await mkdtemp(
     path.join(tmpdir(), "gpt-image-installed-plugin-"),
   );
-  const installedRoot = path.join(temporaryRoot, "plugin");
   const workspaceRoot = path.join(temporaryRoot, "workspace");
   const pluginDataRoot = path.join(temporaryRoot, "plugin-data");
   const homeRoot = path.join(temporaryRoot, "home");
   const tempRoot = path.join(temporaryRoot, "temp");
   await Promise.all([
-    mkdir(installedRoot, { recursive: true }),
     mkdir(workspaceRoot, { recursive: true }),
     mkdir(pluginDataRoot, { recursive: true }),
     mkdir(homeRoot, { recursive: true }),
@@ -171,7 +163,21 @@ test("Git-index marketplace copy decodes WebP and serves free status without nod
       "installed-copy fixture must be outside the source checkout",
     );
 
-    await copyTrackedPlugin(installedRoot);
+    assert.deepEqual(
+      listIndexedPluginFiles(projectRoot, "plugins/gpt-image"),
+      GPT_IMAGE_DISTRIBUTION_FILES,
+    );
+    const installedRoot = checkoutPluginFromIndex(
+      projectRoot,
+      "plugins/gpt-image",
+      path.join(temporaryRoot, "checkout"),
+    );
+    assert.equal(existsSync(path.join(installedRoot, "src")), false);
+    assert.equal(existsSync(path.join(installedRoot, "node_modules")), false);
+    assert.equal(
+      existsSync(path.join(installedRoot, ".claude-plugin", "marketplace.json")),
+      false,
+    );
     await assert.rejects(
       access(path.join(installedRoot, "node_modules")),
       isMissingFile,

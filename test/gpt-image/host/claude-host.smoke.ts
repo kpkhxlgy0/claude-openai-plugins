@@ -13,17 +13,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { checkoutPluginFromIndex } from "../../shared/helpers/plugin-checkout.ts";
+
 const projectRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const smokePluginName = "gpt-image-host-smoke";
 const alternateSmokePluginName = "gpt-image-host-smoke-alternate";
-
-function copyCandidateIndex(targetRoot: string): void {
-  const prefix = `${path.resolve(targetRoot).replaceAll("\\", "/")}/`;
-  execFileSync("git", ["checkout-index", "--all", `--prefix=${prefix}`], {
-    cwd: projectRoot,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-}
 
 function copyEnvironmentValue(
   target: NodeJS.ProcessEnv,
@@ -86,15 +80,6 @@ async function setSmokePluginIdentity(
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   manifest.name = pluginName;
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-
-  const marketplacePath = path.join(
-    pluginRoot,
-    ".claude-plugin",
-    "marketplace.json",
-  );
-  const marketplace = JSON.parse(await readFile(marketplacePath, "utf8"));
-  marketplace.plugins[0].name = pluginName;
-  await writeFile(marketplacePath, `${JSON.stringify(marketplace, null, 2)}\n`);
 }
 
 async function prepareSmokePlugin(
@@ -102,7 +87,6 @@ async function prepareSmokePlugin(
   workspaceRoot: string,
   configRoot: string,
 ): Promise<void> {
-  copyCandidateIndex(pluginRoot);
   await setSmokePluginIdentity(pluginRoot, smokePluginName);
 
   const distRoot = path.join(pluginRoot, "dist");
@@ -292,7 +276,6 @@ test(
   { timeout: 120_000 },
   async () => {
     const testRoot = await mkdtemp(path.join(tmpdir(), "gpt-image-host-smoke-"));
-    const pluginRoot = path.join(testRoot, "plugin");
     const workspaceRoot = path.join(testRoot, "workspace");
     const configRoot = path.join(testRoot, "claude-config");
     const homeRoot = path.join(testRoot, "home");
@@ -302,13 +285,17 @@ test(
     try {
       await Promise.all(
         [
-          pluginRoot,
           workspaceRoot,
           configRoot,
           homeRoot,
           childTempRoot,
           unrelatedDataRoot,
         ].map((directory) => mkdir(directory, { recursive: true })),
+      );
+      const pluginRoot = checkoutPluginFromIndex(
+        projectRoot,
+        "plugins/gpt-image",
+        path.join(testRoot, "checkout"),
       );
       await prepareSmokePlugin(
         pluginRoot,

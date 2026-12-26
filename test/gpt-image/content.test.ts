@@ -20,6 +20,10 @@ interface FrontmatterDocument {
 }
 
 async function text(path: string): Promise<string> {
+  return readFile(`plugins/gpt-image/${path}`, "utf8");
+}
+
+async function repositoryText(path: string): Promise<string> {
   return readFile(path, "utf8");
 }
 
@@ -450,8 +454,8 @@ test("user-facing docs use the gpt-image install identity and setup command", as
 
 test("original design docs record the configuration surface they shipped with", async () => {
   const [design, implementationPlan] = await Promise.all([
-    text("docs/superpowers/specs/2026-08-17-gpt-image-2-plugin-design.md"),
-    text("docs/superpowers/plans/2026-08-17-gpt-image-2-plugin.md"),
+    repositoryText("docs/superpowers/specs/2026-08-17-gpt-image-2-plugin-design.md"),
+    repositoryText("docs/superpowers/plans/2026-08-17-gpt-image-2-plugin.md"),
   ]);
 
   for (const [label, source] of [
@@ -536,6 +540,7 @@ test("English README documents supported GUI installation, runtime, safety, and 
       "npm run test:host",
       "npm --ignore-scripts run validate",
       "claude plugin validate . --strict",
+      "claude plugin validate plugins/gpt-image --strict",
       "GIT_INDEX_FILE",
       "A valid image request that passes input validation and reaches image-tool execution returns `CONFIG_MISSING` before any provider request when the key is absent.",
       "The plugin-data check rejects unrelated absolute directories, confirms the standard isolated `plugins/data` namespace, verifies persistence for the same temporary plugin identity and isolation after the identity changes, and completes a private directory create/delete probe.",
@@ -639,6 +644,7 @@ test("Chinese README documents the same supported surface and exact key rule", a
       "npm run test:host",
       "npm --ignore-scripts run validate",
       "claude plugin validate . --strict",
+      "claude plugin validate plugins/gpt-image --strict",
       "GIT_INDEX_FILE",
       "能够通过输入验证并进入图片工具执行的有效请求，会在任何服务商请求之前返回 `CONFIG_MISSING`。",
       "插件数据检查会拒绝无关绝对目录，确认标准隔离 `plugins/data` 命名空间，验证同一临时插件身份下的持久性和身份改变后的隔离性，并完成一次私有目录创建/删除探测。",
@@ -680,7 +686,7 @@ test("workspace-root docs distinguish schema optionality from the multi-root run
   const [english, chinese, design] = await Promise.all([
     text("README.md"),
     text("README.zh-CN.md"),
-    text("docs/superpowers/specs/2026-08-17-gpt-image-2-plugin-design.md"),
+    repositoryText("docs/superpowers/specs/2026-08-17-gpt-image-2-plugin-design.md"),
   ]);
 
   assertIncludesAll(

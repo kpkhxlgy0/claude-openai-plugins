@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { access, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const projectRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 async function json(path: string) {
   return JSON.parse(await readFile(path, "utf8"));
@@ -15,7 +18,7 @@ function git(args: string[]): string {
   }).trim();
 }
 
-test("repository root is the single marketplace plugin", async () => {
+test("root marketplace lists gpt-image from its plugin directory", async () => {
   const marketplace = await json(".claude-plugin/marketplace.json");
   assert.equal(marketplace.name, "kpk-plugins");
   assert.deepEqual(
@@ -23,7 +26,7 @@ test("repository root is the single marketplace plugin", async () => {
       name: p.name,
       source: p.source,
     })),
-    [{ name: "gpt-image", source: "./" }],
+    [{ name: "gpt-image", source: "./plugins/gpt-image" }],
   );
 });
 
@@ -69,7 +72,7 @@ test("release version is synchronized across source and package metadata", async
   const [pkg, lock, plugin, marketplace, entrypoint] = await Promise.all([
     json("package.json"),
     json("package-lock.json"),
-    json(".claude-plugin/plugin.json"),
+    json("plugins/gpt-image/.claude-plugin/plugin.json"),
     json(".claude-plugin/marketplace.json"),
     readFile("src/gpt-image/index.ts", "utf8"),
   ]);
@@ -95,7 +98,7 @@ test("production entry point delegates process tool-context wiring", async () =>
 
 test("marketplace owner is KPK and plugin version matches package", async () => {
   const marketplace = await json(".claude-plugin/marketplace.json");
-  const plugin = await json(".claude-plugin/plugin.json");
+  const plugin = await json("plugins/gpt-image/.claude-plugin/plugin.json");
   const pkg = await json("package.json");
   assert.equal(marketplace.owner.name, "KPK");
   assert.equal(marketplace.plugins[0].version, pkg.version);
@@ -112,16 +115,16 @@ test("required scaffold files exist", async () => {
     "scripts/git-index.d.mts",
     "scripts/validate-package.mjs",
     "src/gpt-image/index.ts",
-    "dist/server.mjs",
+    "plugins/gpt-image/dist/server.mjs",
   ]) {
     await access(path);
   }
 });
 
-test("dist/server.mjs is not gitignored and is tracked for marketplace installs", () => {
+test("plugins/gpt-image/dist/server.mjs is not gitignored and is tracked for marketplace installs", () => {
   let ignored = false;
   try {
-    git(["check-ignore", "-q", "dist/server.mjs"]);
+    git(["check-ignore", "-q", "plugins/gpt-image/dist/server.mjs"]);
     ignored = true;
   } catch {
     ignored = false;
@@ -129,26 +132,44 @@ test("dist/server.mjs is not gitignored and is tracked for marketplace installs"
   assert.equal(
     ignored,
     false,
-    "dist/server.mjs must not be ignored so marketplace checkouts ship the bundled server",
+    "plugins/gpt-image/dist/server.mjs must not be ignored so marketplace checkouts ship the bundled server",
   );
 
-  const tracked = git(["ls-files", "--", "dist/server.mjs"]);
+  const tracked = git(["ls-files", "--", "plugins/gpt-image/dist/server.mjs"]);
   assert.equal(
     tracked.replaceAll("\\", "/"),
-    "dist/server.mjs",
-    "dist/server.mjs must be tracked so Git marketplace installs include the runtime entry point",
+    "plugins/gpt-image/dist/server.mjs",
+    "plugins/gpt-image/dist/server.mjs must be tracked so Git marketplace installs include the runtime entry point",
   );
 });
 
-test(".gitignore ignores dist contents but allows dist/server.mjs", async () => {
+test(".gitignore ignores plugin dist contents but allows each dist/server.mjs", async () => {
   const ignore = await readFile(".gitignore", "utf8");
   const lines = ignore.split(/\r?\n/).map((line) => line.trim());
   assert.ok(
-    lines.includes("dist/*") || lines.includes("dist/"),
-    ".gitignore must ignore other dist contents",
+    lines.includes("plugins/*/dist/*"),
+    ".gitignore must ignore other plugin dist contents",
   );
   assert.ok(
-    lines.includes("!dist/server.mjs"),
-    ".gitignore must explicitly un-ignore dist/server.mjs",
+    lines.includes("!plugins/*/dist/server.mjs"),
+    ".gitignore must explicitly un-ignore each plugin's dist/server.mjs",
+  );
+  for (const unanchored of ["dist/", "dist/*", "**/dist/*"]) {
+    assert.equal(
+      lines.includes(unanchored),
+      false,
+      `.gitignore must limit dist rules to plugins/, not ${unanchored}`,
+    );
+  }
+});
+
+test("new tests under a test dist directory are not gitignored", () => {
+  assert.notEqual(
+    spawnSync(
+      "git",
+      ["check-ignore", "-q", "test/gpt-image/dist/new-case.test.ts"],
+      { cwd: projectRoot },
+    ).status,
+    0,
   );
 });

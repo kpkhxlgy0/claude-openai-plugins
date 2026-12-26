@@ -6,7 +6,13 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
-const outfile = join(projectRoot, "dist", "server.mjs");
+const outfile = join(
+  projectRoot,
+  "plugins",
+  "gpt-image",
+  "dist",
+  "server.mjs",
+);
 const require = createRequire(import.meta.url);
 
 await mkdir(dirname(outfile), { recursive: true });

@@ -98,6 +98,8 @@ test("package validator rejects invalid candidate files staged only in the Git i
 
     const pluginPath = path.join(
       fixtureRoot,
+      "plugins",
+      "gpt-image",
       ".claude-plugin",
       "plugin.json",
     );
@@ -107,13 +109,15 @@ test("package validator rejects invalid candidate files staged only in the Git i
     await writeFile(pluginPath, `${JSON.stringify(stagedPlugin, null, 2)}\n`);
     runGit(
       fixtureRoot,
-      ["add", "--", ".claude-plugin/plugin.json"],
+      ["add", "--", "plugins/gpt-image/.claude-plugin/plugin.json"],
       gitEnv,
     );
     await writeFile(pluginPath, safePlugin);
 
     const skillPath = path.join(
       fixtureRoot,
+      "plugins",
+      "gpt-image",
       "skills",
       "gpt-image",
       "SKILL.md",
@@ -124,13 +128,27 @@ test("package validator rejects invalid candidate files staged only in the Git i
       skillPath,
       `${safeSkill}\nOPENAI_API_KEY=${credentialShapedValue}\n`,
     );
-    runGit(fixtureRoot, ["add", "--", "skills/gpt-image/SKILL.md"], gitEnv);
+    runGit(
+      fixtureRoot,
+      ["add", "--", "plugins/gpt-image/skills/gpt-image/SKILL.md"],
+      gitEnv,
+    );
     await writeFile(skillPath, safeSkill);
 
-    const distPath = path.join(fixtureRoot, "dist", "server.mjs");
+    const distPath = path.join(
+      fixtureRoot,
+      "plugins",
+      "gpt-image",
+      "dist",
+      "server.mjs",
+    );
     const safeDist = await readFile(distPath);
     await writeFile(distPath, "this is not valid JavaScript\n");
-    runGit(fixtureRoot, ["add", "--", "dist/server.mjs"], gitEnv);
+    runGit(
+      fixtureRoot,
+      ["add", "--", "plugins/gpt-image/dist/server.mjs"],
+      gitEnv,
+    );
     await writeFile(distPath, safeDist);
 
     const result = spawnSync(
@@ -152,13 +170,16 @@ test("package validator rejects invalid candidate files staged only in the Git i
     );
     assert.match(
       output,
-      /plugin\.json must define the exact optional-at-startup sensitive API-key configuration/,
+      /plugins\/gpt-image\/\.claude-plugin\/plugin\.json must define the exact optional-at-startup sensitive API-key configuration/,
     );
     assert.match(
       output,
-      /tracked file contains a credential-shaped assignment: skills\/gpt-image\/SKILL\.md/,
+      /tracked file contains a credential-shaped assignment: plugins\/gpt-image\/skills\/gpt-image\/SKILL\.md/,
     );
-    assert.match(output, /dist\/server\.mjs must pass node --check/);
+    assert.match(
+      output,
+      /plugins\/gpt-image\/dist\/server\.mjs must pass node --check/,
+    );
   } finally {
     await rm(fixtureRoot, { recursive: true, force: true });
   }
@@ -193,13 +214,23 @@ test("package validator rejects an indexed bundle that diverges from indexed sou
       `validator rejected a clean bundle built from indexed sources:\n${baselineOutput}`,
     );
 
-    const distPath = path.join(fixtureRoot, "dist", "server.mjs");
+    const distPath = path.join(
+      fixtureRoot,
+      "plugins",
+      "gpt-image",
+      "dist",
+      "server.mjs",
+    );
     const safeDist = await readFile(distPath, "utf8");
     await writeFile(
       distPath,
       `${safeDist}\nvoid "staged-only-bundle-divergence";\n`,
     );
-    runGit(fixtureRoot, ["add", "--", "dist/server.mjs"], gitEnv);
+    runGit(
+      fixtureRoot,
+      ["add", "--", "plugins/gpt-image/dist/server.mjs"],
+      gitEnv,
+    );
     await writeFile(distPath, safeDist);
 
     const result = spawnSync(
@@ -221,7 +252,7 @@ test("package validator rejects an indexed bundle that diverges from indexed sou
     );
     assert.match(
       output,
-      /dist\/server\.mjs must match the deterministic build from indexed sources/,
+      /plugins\/gpt-image\/dist\/server\.mjs must match the deterministic build from indexed sources/,
     );
   } finally {
     await rm(fixtureRoot, { recursive: true, force: true });
@@ -282,6 +313,8 @@ test("package validator binds every indexed manifest to release 0.3.0", async ()
     const lockPath = path.join(fixtureRoot, "package-lock.json");
     const pluginPath = path.join(
       fixtureRoot,
+      "plugins",
+      "gpt-image",
       ".claude-plugin",
       "plugin.json",
     );
@@ -315,7 +348,7 @@ test("package validator binds every indexed manifest to release 0.3.0", async ()
         "--",
         "package.json",
         "package-lock.json",
-        ".claude-plugin/plugin.json",
+        "plugins/gpt-image/.claude-plugin/plugin.json",
         ".claude-plugin/marketplace.json",
       ],
       gitEnv,
@@ -365,7 +398,7 @@ test("package validator rejects non-regular and unmerged Git-index entries", asy
         "--cacheinfo",
         "120000",
         linkBlob,
-        "README.md",
+        "plugins/gpt-image/README.md",
       ],
       gitEnv,
     );
@@ -383,16 +416,16 @@ test("package validator rejects non-regular and unmerged Git-index entries", asy
     assert.notEqual(linkResult.status, 0, linkOutput);
     assert.match(
       linkOutput,
-      /unsupported Git-index mode 120000: README\.md/,
+      /unsupported Git-index mode 120000: plugins\/gpt-image\/README\.md/,
     );
 
     runGit(
       fixtureRoot,
-      ["update-index", "--force-remove", "--", "README.md"],
+      ["update-index", "--force-remove", "--", "plugins/gpt-image/README.md"],
       gitEnv,
     );
     const baseBlob = writeGitBlob(fixtureRoot, "base README\n", gitEnv);
-    const indexInfo = `100644 ${baseBlob} 1\tREADME.md\0`;
+    const indexInfo = `100644 ${baseBlob} 1\tplugins/gpt-image/README.md\0`;
     execFileSync("git", ["update-index", "-z", "--index-info"], {
       cwd: fixtureRoot,
       env: gitEnv,
@@ -413,7 +446,7 @@ test("package validator rejects non-regular and unmerged Git-index entries", asy
     assert.notEqual(unmergedResult.status, 0, unmergedOutput);
     assert.match(
       unmergedOutput,
-      /Git-index entry must be unique stage 0: README\.md/,
+      /Git-index entry must be unique stage 0: plugins\/gpt-image\/README\.md/,
     );
   } finally {
     await rm(fixtureRoot, { recursive: true, force: true });

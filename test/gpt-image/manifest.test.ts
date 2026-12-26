@@ -7,8 +7,8 @@ async function json(path: string) {
 }
 
 test("API key is sensitive and MCP uses plugin substitutions", async () => {
-  const plugin = await json(".claude-plugin/plugin.json");
-  const mcp = await json(".mcp.json");
+  const plugin = await json("plugins/gpt-image/.claude-plugin/plugin.json");
+  const mcp = await json("plugins/gpt-image/.mcp.json");
   assert.equal(plugin.userConfig.openai_api_key.sensitive, true);
   assert.equal(mcp.mcpServers.images.args[0], "${CLAUDE_PLUGIN_ROOT}/dist/server.mjs");
   assert.equal(mcp.mcpServers.images.env.OPENAI_API_KEY, "${user_config.openai_api_key}");
@@ -16,7 +16,7 @@ test("API key is sensitive and MCP uses plugin substitutions", async () => {
 });
 
 test("plugin identity and approved userConfig fields", async () => {
-  const plugin = await json(".claude-plugin/plugin.json");
+  const plugin = await json("plugins/gpt-image/.claude-plugin/plugin.json");
   assert.equal(plugin.name, "gpt-image");
   assert.equal(plugin.version, "0.3.0");
   assert.equal(plugin.author.name, "KPK");
@@ -36,7 +36,7 @@ test("plugin identity and approved userConfig fields", async () => {
 });
 
 test("MCP env wires Base URL and plugin data substitutions while clearing ambient SDK settings", async () => {
-  const mcp = await json(".mcp.json");
+  const mcp = await json("plugins/gpt-image/.mcp.json");
   assert.equal(mcp.mcpServers.images.command, "node");
   assert.equal(
     mcp.mcpServers.images.env.OPENAI_BASE_URL,

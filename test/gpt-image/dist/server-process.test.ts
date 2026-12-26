@@ -61,12 +61,12 @@ test("built stdio server emits JSON-RPC only and exits when stdin closes", async
   const env = sanitizedEnvironment(workspaceRoot);
   try {
     const builtServer = await readFile(
-      path.join(projectRoot, "dist", "server.mjs"),
+      path.join(projectRoot, "plugins", "gpt-image", "dist", "server.mjs"),
       "utf8",
     );
     assert.doesNotMatch(builtServer, /^[\t ]+$/m);
 
-    const child = spawn(process.execPath, ["dist/server.mjs"], {
+    const child = spawn(process.execPath, ["plugins/gpt-image/dist/server.mjs"], {
       cwd: projectRoot,
       env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -186,12 +186,12 @@ test("fatal transport errors retain a nonzero exit when stdin also closes", asyn
   const env = sanitizedEnvironment(workspaceRoot);
   try {
     const builtServer = await readFile(
-      path.join(projectRoot, "dist", "server.mjs"),
+      path.join(projectRoot, "plugins", "gpt-image", "dist", "server.mjs"),
       "utf8",
     );
     assert.doesNotMatch(builtServer, /^[\t ]+$/m);
 
-    const child = spawn(process.execPath, ["dist/server.mjs"], {
+    const child = spawn(process.execPath, ["plugins/gpt-image/dist/server.mjs"], {
       cwd: projectRoot,
       env,
       stdio: ["pipe", "pipe", "pipe"],
