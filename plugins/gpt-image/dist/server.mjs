@@ -23073,14 +23073,14 @@ var StdioServerTransport = class {
   }
 };
 
-// src/gpt-image/errors.ts
+// src/shared/errors.ts
 var AppError = class extends Error {
+  code;
   constructor(code, message, options) {
     super(`${code}: ${message}`, options);
     this.code = code;
     this.name = "AppError";
   }
-  code;
 };
 function toErrorResult(error51) {
   if (error51 instanceof AppError) {
@@ -23096,6 +23096,10 @@ function toErrorResult(error51) {
     message: "INTERNAL_ERROR: An unexpected error occurred"
   };
 }
+
+// src/gpt-image/errors.ts
+var AppError2 = AppError;
+var toErrorResult2 = toErrorResult;
 
 // src/gpt-image/config/base-url.ts
 var DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
@@ -23113,16 +23117,16 @@ function validateOpenAIBaseUrl(value) {
     return DEFAULT_OPENAI_BASE_URL;
   }
   if (typeof value !== "string") {
-    throw new AppError("CONFIG_INVALID", "Base URL must be a string");
+    throw new AppError2("CONFIG_INVALID", "Base URL must be a string");
   }
   if (value.trim() !== value) {
-    throw new AppError(
+    throw new AppError2(
       "CONFIG_INVALID",
       "Base URL must not include leading or trailing whitespace"
     );
   }
   if (hasControlCharacters(value)) {
-    throw new AppError(
+    throw new AppError2(
       "CONFIG_INVALID",
       "Base URL must not include control characters"
     );
@@ -23131,34 +23135,34 @@ function validateOpenAIBaseUrl(value) {
   try {
     parsed = new URL(value);
   } catch {
-    throw new AppError("CONFIG_INVALID", "Base URL is not a valid absolute URL");
+    throw new AppError2("CONFIG_INVALID", "Base URL is not a valid absolute URL");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new AppError(
+    throw new AppError2(
       "CONFIG_INVALID",
       "Base URL must use http or https"
     );
   }
   if (parsed.username !== "" || parsed.password !== "") {
-    throw new AppError(
+    throw new AppError2(
       "CONFIG_INVALID",
       "Base URL must not include username or password"
     );
   }
   if (parsed.search !== "") {
-    throw new AppError(
+    throw new AppError2(
       "CONFIG_INVALID",
       "Base URL must not include a query string"
     );
   }
   if (parsed.hash !== "") {
-    throw new AppError(
+    throw new AppError2(
       "CONFIG_INVALID",
       "Base URL must not include a fragment"
     );
   }
   if (!parsed.hostname) {
-    throw new AppError("CONFIG_INVALID", "Base URL must include a valid host");
+    throw new AppError2("CONFIG_INVALID", "Base URL must include a valid host");
   }
   const pathname = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
   const port = parsed.port ? `:${parsed.port}` : "";
@@ -23254,7 +23258,7 @@ function requireUniqueMatch(matches) {
     return matches[0];
   }
   if (matches.length > 1) {
-    throw new AppError(
+    throw new AppError2(
       "WORKSPACE_ROOT_REQUIRED",
       "Workspace root selector matches multiple approved roots"
     );
@@ -23286,7 +23290,7 @@ function selectApprovedWorkspaceRoot(roots, requested, policy = HOST_SELECTION_P
       return folded;
     }
   }
-  throw new AppError(
+  throw new AppError2(
     "PATH_OUTSIDE_WORKSPACE",
     "Requested workspace root is not an approved root"
   );
@@ -23297,19 +23301,19 @@ var WorkspaceRootRegistry = class {
     const next = [];
     for (const raw of paths) {
       if (typeof raw !== "string" || raw.trim() === "") {
-        throw new AppError("INVALID_INPUT", "Workspace root must be a non-empty path");
+        throw new AppError2("INVALID_INPUT", "Workspace root must be a non-empty path");
       }
       let stats;
       try {
         stats = await stat(raw);
       } catch {
-        throw new AppError(
+        throw new AppError2(
           "CONFIG_INVALID",
           "Workspace root must be an existing local directory"
         );
       }
       if (!stats.isDirectory()) {
-        throw new AppError(
+        throw new AppError2(
           "CONFIG_INVALID",
           "Workspace root must be an existing local directory"
         );
@@ -23318,7 +23322,7 @@ var WorkspaceRootRegistry = class {
       try {
         canonicalPath = await realpath(raw);
       } catch {
-        throw new AppError(
+        throw new AppError2(
           "CONFIG_INVALID",
           "Workspace root must be an existing local directory"
         );
@@ -23335,7 +23339,7 @@ var WorkspaceRootRegistry = class {
   }
   select(requested) {
     if (this.#roots.length === 0) {
-      throw new AppError(
+      throw new AppError2(
         "WORKSPACE_ROOT_REQUIRED",
         "No approved workspace root is configured"
       );
@@ -23344,7 +23348,7 @@ var WorkspaceRootRegistry = class {
       if (this.#roots.length === 1) {
         return this.#roots[0];
       }
-      throw new AppError(
+      throw new AppError2(
         "WORKSPACE_ROOT_REQUIRED",
         "Multiple workspace roots require an explicit approved selector"
       );
@@ -23442,7 +23446,7 @@ function mapOpenAIError(error51) {
   } else {
     code = "PROVIDER_FAILURE";
   }
-  return new AppError(code, errorMessage(code, requestId, status));
+  return new AppError2(code, errorMessage(code, requestId, status));
 }
 
 // src/gpt-image/logger.ts
@@ -34523,7 +34527,7 @@ var ALL_SOF_MARKERS = /* @__PURE__ */ new Set([
 ]);
 var LENGTH_DELIMITED_MARKERS = /* @__PURE__ */ new Set([196, 204, 218, 219, 221, 254]);
 function invalidJpeg(message) {
-  throw new AppError("INPUT_FILE_INVALID", `Invalid JPEG: ${message}`);
+  throw new AppError2("INPUT_FILE_INVALID", `Invalid JPEG: ${message}`);
 }
 function parseFrame(marker, data) {
   if (!SUPPORTED_SOF_MARKERS.has(marker)) {
@@ -34766,7 +34770,7 @@ for (let index = 0; index < CRC_TABLE.length; index += 1) {
   CRC_TABLE[index] = value >>> 0;
 }
 function invalidPng(message) {
-  throw new AppError("INPUT_FILE_INVALID", `Invalid PNG: ${message}`);
+  throw new AppError2("INPUT_FILE_INVALID", `Invalid PNG: ${message}`);
 }
 function crc32(bytes) {
   let crc = 4294967295;
@@ -36427,7 +36431,7 @@ var VP8X_XMP_FLAG = 4;
 var VP8X_ANIMATION_FLAG = 2;
 var decoderInitialization;
 function invalidWebP(message) {
-  throw new AppError("INPUT_FILE_INVALID", `Invalid WebP: ${message}`);
+  throw new AppError2("INPUT_FILE_INVALID", `Invalid WebP: ${message}`);
 }
 async function loadDecoderWasmBytes() {
   if (true) {
@@ -36637,7 +36641,7 @@ async function inspectWebP(buffer) {
       invalidWebP("decoded pixels do not match the container dimensions");
     }
   } catch (error51) {
-    if (error51 instanceof AppError) throw error51;
+    if (error51 instanceof AppError2) throw error51;
     invalidWebP("libwebp could not decode the image bitstream");
   }
   return {
@@ -36651,7 +36655,7 @@ async function inspectWebP(buffer) {
 
 // src/gpt-image/images/inspect-image.ts
 function invalidImage(message) {
-  throw new AppError("INPUT_FILE_INVALID", message);
+  throw new AppError2("INPUT_FILE_INVALID", message);
 }
 function detectFormat(bytes) {
   if (bytes.length >= 8 && bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
@@ -36689,10 +36693,10 @@ var MAX_INPUT_BYTES = 50 * 1024 * 1024;
 var MAX_AGGREGATE_INPUT_BYTES = 200 * 1024 * 1024;
 var COPY_BUFFER_BYTES = 64 * 1024;
 function invalidInput(message) {
-  throw new AppError("INPUT_FILE_INVALID", message);
+  throw new AppError2("INPUT_FILE_INVALID", message);
 }
 function snapshotStorageFailure(message, cause) {
-  return new AppError("INTERNAL_ERROR", message, { cause });
+  return new AppError2("INTERNAL_ERROR", message, { cause });
 }
 async function closeAll(inputs) {
   await Promise.allSettled(inputs.map(({ handle }) => handle.close()));
@@ -36705,7 +36709,7 @@ async function assertOpenedInputContained(resolved, handleStats, signal) {
     canonicalPath = await realpath2(resolved.absolutePath);
     signal?.throwIfAborted();
     if (!isPathInsideRoot(resolved.root.canonicalPath, canonicalPath)) {
-      throw new AppError(
+      throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Input file moved outside the approved workspace root"
       );
@@ -36714,17 +36718,17 @@ async function assertOpenedInputContained(resolved, handleStats, signal) {
     signal?.throwIfAborted();
   } catch (error51) {
     signal?.throwIfAborted();
-    if (error51 instanceof AppError) {
+    if (error51 instanceof AppError2) {
       throw error51;
     }
-    throw new AppError(
+    throw new AppError2(
       "INPUT_FILE_INVALID",
       "Input file identity could not be verified",
       { cause: error51 }
     );
   }
   if (!pathStats.isFile() || pathStats.dev !== handleStats.dev || pathStats.ino !== handleStats.ino) {
-    throw new AppError(
+    throw new AppError2(
       "PATH_OUTSIDE_WORKSPACE",
       "Input file changed during workspace validation"
     );
@@ -36737,7 +36741,7 @@ async function openValidatedInput(resolved, signal) {
     handle = await open(resolved.absolutePath, "r");
   } catch (error51) {
     signal?.throwIfAborted();
-    throw new AppError("INPUT_FILE_INVALID", "Input file could not be opened", {
+    throw new AppError2("INPUT_FILE_INVALID", "Input file could not be opened", {
       cause: error51
     });
   }
@@ -36762,10 +36766,10 @@ async function openValidatedInput(resolved, signal) {
   } catch (error51) {
     await handle.close().catch(() => void 0);
     signal?.throwIfAborted();
-    if (error51 instanceof AppError) {
+    if (error51 instanceof AppError2) {
       throw error51;
     }
-    throw new AppError(
+    throw new AppError2(
       "INPUT_FILE_INVALID",
       "Input file could not be inspected",
       { cause: error51 }
@@ -36866,7 +36870,7 @@ async function copyStableInput(input, snapshotPath, operations, signal) {
     }
   } catch (error51) {
     signal?.throwIfAborted();
-    if (error51 instanceof AppError) {
+    if (error51 instanceof AppError2) {
       throw error51;
     }
     throw snapshotStorageFailure(
@@ -37031,7 +37035,7 @@ function createDefaultSDKClient(options) {
   };
 }
 function invalidInput2(message) {
-  throw new AppError("INVALID_INPUT", message);
+  throw new AppError2("INVALID_INPUT", message);
 }
 function assertSnapshotDescriptor(snapshot) {
   if (typeof snapshot.snapshotPath !== "string" || snapshot.snapshotPath.length === 0) {
@@ -37113,10 +37117,10 @@ async function readSnapshotBytes(snapshot, signal) {
     if (signal?.aborted) {
       signal.throwIfAborted();
     }
-    if (error51 instanceof AppError) {
+    if (error51 instanceof AppError2) {
       throw error51;
     }
-    throw new AppError(
+    throw new AppError2(
       "INTERNAL_ERROR",
       "Input snapshot could not be read safely"
     );
@@ -37137,7 +37141,7 @@ async function snapshotToUpload(snapshot, signal) {
     if (signal?.aborted) {
       signal.throwIfAborted();
     }
-    throw new AppError(
+    throw new AppError2(
       "INTERNAL_ERROR",
       "Input snapshot could not be prepared for upload"
     );
@@ -37167,7 +37171,7 @@ function addComplexity(body, request) {
   }
 }
 function invalidProviderResponse(requestId) {
-  return new AppError(
+  return new AppError2(
     "INVALID_PROVIDER_RESPONSE",
     withSafeRequestId(
       "The image provider returned an invalid response",
@@ -37373,7 +37377,7 @@ var Semaphore = class {
     }
     if (this.#pending >= this.#maxPending) {
       return Promise.reject(
-        new AppError(
+        new AppError2(
           "RATE_LIMITED",
           "Too many paid image requests are already queued"
         )
@@ -45469,7 +45473,7 @@ var MAX_FRAME_DURATION_MS = 2e3;
 function parseSizeDimensions(value) {
   const match = /^([1-9]\d*)x([1-9]\d*)$/.exec(value);
   if (!match) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       'size must be "auto" or WIDTHxHEIGHT with positive integers'
     );
@@ -45477,16 +45481,16 @@ function parseSizeDimensions(value) {
   const width = Number(match[1]);
   const height = Number(match[2]);
   if (!Number.isInteger(width) || !Number.isInteger(height)) {
-    throw new AppError("INVALID_INPUT", "size dimensions must be integers");
+    throw new AppError2("INVALID_INPUT", "size dimensions must be integers");
   }
   if (width % 16 !== 0 || height % 16 !== 0) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       "size dimensions must be multiples of 16"
     );
   }
   if (width > MAX_EDGE || height > MAX_EDGE) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       `size edges must be at most ${MAX_EDGE} pixels`
     );
@@ -45500,14 +45504,14 @@ function parseImageSize(value) {
   const { width, height } = parseSizeDimensions(value);
   const pixels = width * height;
   if (pixels < MIN_PIXELS || pixels > MAX_PIXELS) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       `size total pixels must be between ${MIN_PIXELS} and ${MAX_PIXELS}`
     );
   }
   const ratio = width / height;
   if (ratio < MIN_RATIO || ratio > MAX_RATIO) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       "size aspect ratio must be between 1:3 and 3:1"
     );
@@ -45541,7 +45545,7 @@ function sizeIssueMessage(value) {
     }
     return void 0;
   } catch (error51) {
-    return error51 instanceof AppError ? error51.message : "Invalid image size";
+    return error51 instanceof AppError2 ? error51.message : "Invalid image size";
   }
 }
 function injectGifSizeDefault(input) {
@@ -45574,13 +45578,13 @@ function assertCompressionRules(value) {
     return;
   }
   if (!Number.isInteger(value.output_compression) || value.output_compression < 0 || value.output_compression > 100) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       "output_compression must be an integer between 0 and 100"
     );
   }
   if (!supportsCompression(value.output_format) && value.output_compression !== 0) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       `output_compression is not supported for ${value.output_format.toUpperCase()} except the ignored zero default`
     );
@@ -45591,13 +45595,13 @@ function assertBackgroundRules(value) {
     return;
   }
   if (!TRANSPARENT_BACKGROUND_MODELS.includes(value.model)) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       `background "transparent" requires model ${TRANSPARENT_BACKGROUND_MODELS.join(" or ")}`
     );
   }
   if (value.output_format !== "png" && value.output_format !== "webp") {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       'background "transparent" requires output_format "png" or "webp"'
     );
@@ -45608,7 +45612,7 @@ function assertQualityRules(value) {
     return;
   }
   if (!EXTENDED_QUALITY_MODELS.includes(value.model)) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       `quality "${value.quality}" requires model ${EXTENDED_QUALITY_MODELS.join(" or ")}`
     );
@@ -45619,7 +45623,7 @@ function assertComplexityRules(value) {
     return;
   }
   if (!GPT_IMAGE_2_6_MODELS.includes(value.model)) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       `complexity requires model ${GPT_IMAGE_2_6_MODELS.join(" or ")}`
     );
@@ -45627,13 +45631,13 @@ function assertComplexityRules(value) {
 }
 function assertOutputFormatRules(value) {
   if ((value.output_format === "gif" || value.output_format === "svg") && !GPT_IMAGE_2_6_MODELS.includes(value.model)) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       `output_format "${value.output_format}" requires model ${GPT_IMAGE_2_6_MODELS.join(" or ")}`
     );
   }
   if (value.output_format !== "gif" && (value.frame_count !== void 0 || value.frame_duration_ms !== void 0)) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       'frame_count and frame_duration_ms require output_format "gif"'
     );
@@ -45641,7 +45645,7 @@ function assertOutputFormatRules(value) {
 }
 function assertMaskRules(value) {
   if (value.output_format === "gif" && value.mask_path !== void 0) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       'mask_path is not supported with output_format "gif"'
     );
@@ -45652,13 +45656,13 @@ function assertMarkupRules(value) {
     return;
   }
   if (value.mask_path !== void 0) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       "markup_path cannot be combined with mask_path"
     );
   }
   if (!MARKUP_MODELS.includes(value.model)) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       `markup_path requires model ${MARKUP_MODELS.join(" or ")}`
     );
@@ -45864,7 +45868,7 @@ var TRANSPARENCY_FLAG = 1;
 var MIN_LZW_CODE_SIZE = 2;
 var MAX_LZW_CODE_SIZE = 8;
 function invalidGif(message) {
-  throw new AppError("INPUT_FILE_INVALID", `Invalid GIF: ${message}`);
+  throw new AppError2("INPUT_FILE_INVALID", `Invalid GIF: ${message}`);
 }
 function colorTableBytes(packed) {
   return (packed & COLOR_TABLE_FLAG) === 0 ? 0 : 3 * 2 ** ((packed & 7) + 1);
@@ -46073,7 +46077,7 @@ var NUMBER_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?$/i
 var DECIMAL_PATTERN = /^[0-9]+$/;
 var HEXADECIMAL_PATTERN = /^[0-9A-Fa-f]+$/;
 function invalidSvg(message) {
-  throw new AppError("INPUT_FILE_INVALID", `Invalid SVG: ${message}`);
+  throw new AppError2("INPUT_FILE_INVALID", `Invalid SVG: ${message}`);
 }
 function isXmlWhitespace(code) {
   return code === 32 || code === 9 || code === 10 || code === 13;
@@ -46586,7 +46590,7 @@ async function inspectOutputImage(bytes, format) {
     default: {
       const unreachable = format;
       void unreachable;
-      throw new AppError("INPUT_FILE_INVALID", "Unsupported output image format");
+      throw new AppError2("INPUT_FILE_INVALID", "Unsupported output image format");
     }
   }
 }
@@ -46595,7 +46599,7 @@ async function inspectOutputImage(bytes, format) {
 var BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 var BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function invalidBase64(message) {
-  throw new AppError("INVALID_PROVIDER_RESPONSE", message);
+  throw new AppError2("INVALID_PROVIDER_RESPONSE", message);
 }
 function decodeStrictBase64(value, maxBytes) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
@@ -46652,7 +46656,7 @@ var nodePublicationOperations = {
   }
 };
 function pathFailure(message, cause) {
-  return new AppError(
+  return new AppError2(
     "PATH_OUTSIDE_WORKSPACE",
     message,
     cause === void 0 ? void 0 : { cause }
@@ -46662,7 +46666,7 @@ function assertOutputExtension(output, format) {
   const extension = path4.extname(output.absolutePath).toLowerCase();
   const matches = format === "png" && extension === ".png" || format === "webp" && extension === ".webp" || format === "jpeg" && (extension === ".jpeg" || extension === ".jpg") || format === "gif" && extension === ".gif" || format === "svg" && extension === ".svg";
   if (!matches) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       "Output filename extension must match the requested image format"
     );
@@ -46678,7 +46682,7 @@ async function inspectCanonicalDirectory(directoryPath, rootCanonicalPath) {
     }
     canonicalPath = await realpath3(directoryPath);
   } catch (error51) {
-    if (error51 instanceof AppError) {
+    if (error51 instanceof AppError2) {
       throw error51;
     }
     throw pathFailure("Output parent directory could not be resolved safely", error51);
@@ -46757,14 +46761,14 @@ async function createExclusiveTemp(parentPath) {
       if (error51.code === "EEXIST") {
         continue;
       }
-      throw new AppError(
+      throw new AppError2(
         "INTERNAL_ERROR",
         "Temporary output file could not be created",
         { cause: error51 }
       );
     }
   }
-  throw new AppError(
+  throw new AppError2(
     "INTERNAL_ERROR",
     "A unique temporary output file could not be created"
   );
@@ -46775,7 +46779,7 @@ async function createFlushedTemp(operations, parentPath, bytes) {
   try {
     await operations.writeAndFlushTemporary(handle, bytes);
   } catch (error51) {
-    failure = new AppError(
+    failure = new AppError2(
       "INTERNAL_ERROR",
       "Temporary output file could not be written safely",
       { cause: error51 }
@@ -46794,7 +46798,7 @@ async function validateProviderSnapshot(tempPath, format) {
   try {
     storedBytes = await readFile3(tempPath);
   } catch (error51) {
-    throw new AppError(
+    throw new AppError2(
       "INTERNAL_ERROR",
       "Temporary output file could not be read for validation",
       { cause: error51 }
@@ -46803,15 +46807,15 @@ async function validateProviderSnapshot(tempPath, format) {
   try {
     return await inspectOutputImage(storedBytes, format);
   } catch (error51) {
-    if (error51 instanceof AppError && error51.code === "INPUT_FILE_INVALID") {
+    if (error51 instanceof AppError2 && error51.code === "INPUT_FILE_INVALID") {
       const detected = detectOutputImageFormat(storedBytes);
       if (detected !== void 0 && detected !== format) {
-        throw new AppError(
+        throw new AppError2(
           "INVALID_PROVIDER_RESPONSE",
           `Provider returned ${detected} output, but ${format} was requested`
         );
       }
-      throw new AppError(
+      throw new AppError2(
         "INVALID_PROVIDER_RESPONSE",
         "Provider image payload failed validation"
       );
@@ -46826,22 +46830,22 @@ async function assertDestinationAbsent(finalPath) {
     if (error51.code === "ENOENT") {
       return;
     }
-    throw new AppError(
+    throw new AppError2(
       "INTERNAL_ERROR",
       "Output destination could not be checked safely",
       { cause: error51 }
     );
   }
-  throw new AppError("OUTPUT_EXISTS", "Output path already exists");
+  throw new AppError2("OUTPUT_EXISTS", "Output path already exists");
 }
 async function publishHardLink(operations, tempPath, finalPath) {
   try {
     await operations.createPublicationLink(tempPath, finalPath);
   } catch (error51) {
     if (error51.code === "EEXIST") {
-      throw new AppError("OUTPUT_EXISTS", "Output path already exists");
+      throw new AppError2("OUTPUT_EXISTS", "Output path already exists");
     }
-    throw new AppError(
+    throw new AppError2(
       "INTERNAL_ERROR",
       "Output file could not be published",
       { cause: error51 }
@@ -46861,7 +46865,7 @@ async function removeTemporaryWithRetries(operations, tempPath) {
       }
     }
   }
-  throw new AppError(
+  throw new AppError2(
     "INTERNAL_ERROR",
     "Temporary output file could not be removed safely",
     { cause: lastError }
@@ -46925,7 +46929,7 @@ async function publishOutputWithOperations(options, operations) {
     }
   }
   if (published === void 0) {
-    throw new AppError("INTERNAL_ERROR", "Output publication did not complete");
+    throw new AppError2("INTERNAL_ERROR", "Output publication did not complete");
   }
   if (cleanupPending) {
     return {
@@ -46992,7 +46996,7 @@ var WINDOWS_RESERVED_NAMES = /* @__PURE__ */ new Set([
   "LPT9"
 ]);
 function reject(message) {
-  throw new AppError("PATH_OUTSIDE_WORKSPACE", message);
+  throw new AppError2("PATH_OUTSIDE_WORKSPACE", message);
 }
 function isUnsafePathTextCharacter(character) {
   const codePoint = character.codePointAt(0);
@@ -47010,10 +47014,10 @@ function assertSafePathText(value) {
 }
 function assertPortableRelativePath(value) {
   if (typeof value !== "string") {
-    throw new AppError("INVALID_INPUT", "Path must be a string");
+    throw new AppError2("INVALID_INPUT", "Path must be a string");
   }
   if (value.length === 0 || value.trim().length === 0) {
-    throw new AppError("INVALID_INPUT", "Path must not be empty");
+    throw new AppError2("INVALID_INPUT", "Path must not be empty");
   }
   assertSafePathText(value);
   if (value.startsWith("/") || value.startsWith("\\")) {
@@ -47106,27 +47110,27 @@ async function resolveContainedPath(root, candidateAbsolute) {
   try {
     existingCanonical = await realpath4(existing);
   } catch {
-    throw new AppError(
+    throw new AppError2(
       "PATH_OUTSIDE_WORKSPACE",
       "Path could not be resolved inside the workspace root"
     );
   }
   if (!isPathInsideRoot(root.canonicalPath, existingCanonical)) {
-    throw new AppError(
+    throw new AppError2(
       "PATH_OUTSIDE_WORKSPACE",
       "Path escapes the approved workspace root"
     );
   }
   const absolutePath = remainder.length === 0 ? existingCanonical : path6.join(existingCanonical, ...remainder);
   if (!isPathInsideRoot(root.canonicalPath, absolutePath)) {
-    throw new AppError(
+    throw new AppError2(
       "PATH_OUTSIDE_WORKSPACE",
       "Path escapes the approved workspace root"
     );
   }
   const relative = path6.relative(root.canonicalPath, absolutePath);
   if (relative.startsWith("..") || path6.isAbsolute(relative) || relative.includes("\0")) {
-    throw new AppError(
+    throw new AppError2(
       "PATH_OUTSIDE_WORKSPACE",
       "Path escapes the approved workspace root"
     );
@@ -47143,7 +47147,7 @@ var WorkspacePaths = class {
   roots;
   async resolveInput(userPath, workspaceRootSelector) {
     if (typeof userPath !== "string" || userPath.trim() === "") {
-      throw new AppError("INVALID_INPUT", "Input path must be a non-empty string");
+      throw new AppError2("INVALID_INPUT", "Input path must be a non-empty string");
     }
     assertSafePathText(userPath);
     if (looksAbsolute(userPath)) {
@@ -47154,7 +47158,7 @@ var WorkspacePaths = class {
     const candidate = path6.resolve(root.canonicalPath, userPath.replaceAll("\\", "/"));
     const resolved = await resolveContainedPath(root, candidate);
     if (resolved.relativePath === "." || resolved.relativePath === "") {
-      throw new AppError("INVALID_INPUT", "Input path must refer to a file under the root");
+      throw new AppError2("INVALID_INPUT", "Input path must refer to a file under the root");
     }
     return {
       root,
@@ -47164,11 +47168,11 @@ var WorkspacePaths = class {
   }
   async resolveOutput(userPath, workspaceRootSelector) {
     if (typeof userPath !== "string" || userPath.trim() === "") {
-      throw new AppError("INVALID_INPUT", "Output path must be a non-empty string");
+      throw new AppError2("INVALID_INPUT", "Output path must be a non-empty string");
     }
     assertSafePathText(userPath);
     if (looksAbsolute(userPath)) {
-      throw new AppError(
+      throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Output paths must be relative to an approved workspace root"
       );
@@ -47178,24 +47182,24 @@ var WorkspacePaths = class {
     const candidate = path6.resolve(root.canonicalPath, userPath.replaceAll("\\", "/"));
     const resolved = await resolveContainedPath(root, candidate);
     if (resolved.relativePath === "." || resolved.relativePath === "") {
-      throw new AppError("INVALID_INPUT", "Output path must refer to a file under the root");
+      throw new AppError2("INVALID_INPUT", "Output path must refer to a file under the root");
     }
     try {
       const leafStat = await lstat2(resolved.absolutePath);
       if (leafStat.isSymbolicLink()) {
-        throw new AppError(
+        throw new AppError2(
           "PATH_OUTSIDE_WORKSPACE",
           "Output path must not be a symbolic link"
         );
       }
-      throw new AppError("OUTPUT_EXISTS", "Output path already exists");
+      throw new AppError2("OUTPUT_EXISTS", "Output path already exists");
     } catch (error51) {
-      if (error51 instanceof AppError) {
+      if (error51 instanceof AppError2) {
         throw error51;
       }
       const err = error51;
       if (err.code !== "ENOENT") {
-        throw new AppError(
+        throw new AppError2(
           "PATH_OUTSIDE_WORKSPACE",
           "Output path could not be validated"
         );
@@ -47203,7 +47207,7 @@ var WorkspacePaths = class {
     }
     const parentPath = path6.dirname(resolved.absolutePath);
     if (!isPathInsideRoot(root.canonicalPath, parentPath)) {
-      throw new AppError(
+      throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Output parent escapes the approved workspace root"
       );
@@ -47217,10 +47221,10 @@ var WorkspacePaths = class {
   }
   async #resolveAbsoluteInput(userPath, workspaceRootSelector) {
     if (userPath.includes("\0")) {
-      throw new AppError("PATH_OUTSIDE_WORKSPACE", "Path must not contain NUL bytes");
+      throw new AppError2("PATH_OUTSIDE_WORKSPACE", "Path must not contain NUL bytes");
     }
     if (userPath.startsWith("\\\\") || userPath.startsWith("//") || /^[A-Za-z]:[^\\/]/.test(userPath)) {
-      throw new AppError(
+      throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
@@ -47229,7 +47233,7 @@ var WorkspacePaths = class {
     try {
       candidateAbsolute = path6.resolve(userPath);
     } catch {
-      throw new AppError(
+      throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
@@ -47238,7 +47242,7 @@ var WorkspacePaths = class {
       const root2 = this.roots.select(workspaceRootSelector);
       const resolved = await resolveContainedPath(root2, candidateAbsolute);
       if (resolved.relativePath === "." || resolved.relativePath === "") {
-        throw new AppError("INVALID_INPUT", "Input path must refer to a file under the root");
+        throw new AppError2("INVALID_INPUT", "Input path must refer to a file under the root");
       }
       return {
         root: root2,
@@ -47251,7 +47255,7 @@ var WorkspacePaths = class {
     try {
       existingCanonical = await realpath4(existing);
     } catch {
-      throw new AppError(
+      throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
@@ -47259,7 +47263,7 @@ var WorkspacePaths = class {
     const reconstructed = remainder.length === 0 ? existingCanonical : path6.join(existingCanonical, ...remainder);
     const listed = this.roots.list();
     if (listed.length === 0) {
-      throw new AppError(
+      throw new AppError2(
         "WORKSPACE_ROOT_REQUIRED",
         "No approved workspace root is configured"
       );
@@ -47268,27 +47272,27 @@ var WorkspacePaths = class {
       (root2) => isPathInsideRoot(root2.canonicalPath, reconstructed)
     );
     if (matches.length === 0) {
-      throw new AppError(
+      throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
     }
     if (matches.length > 1) {
-      throw new AppError(
+      throw new AppError2(
         "WORKSPACE_ROOT_REQUIRED",
         "Absolute input matches multiple workspace roots"
       );
     }
     const root = matches[0];
     if (!isPathInsideRoot(root.canonicalPath, existingCanonical)) {
-      throw new AppError(
+      throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
     }
     const relative = path6.relative(root.canonicalPath, reconstructed);
     if (relative.startsWith("..") || path6.isAbsolute(relative) || relative === "") {
-      throw new AppError(
+      throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Absolute input is outside approved workspace roots"
       );
@@ -47324,7 +47328,7 @@ function getToolOperations(context) {
 }
 function requireImageProvider(context) {
   if (!context.config.apiKeyConfigured || context.provider === void 0) {
-    throw new AppError(
+    throw new AppError2(
       "CONFIG_MISSING",
       "Image generation requires a configured API key and provider"
     );
@@ -47338,7 +47342,7 @@ function assertOutputFormat(output, format) {
   const extension = path7.extname(output.absolutePath).toLowerCase();
   const valid = format === "png" && extension === ".png" || format === "webp" && extension === ".webp" || format === "jpeg" && (extension === ".jpeg" || extension === ".jpg") || format === "gif" && extension === ".gif" || format === "svg" && extension === ".svg";
   if (!valid) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       "Output filename extension must match the requested image format"
     );
@@ -47542,7 +47546,7 @@ function toMcpSuccess(output) {
   };
 }
 function toMcpError(error51) {
-  const result = toErrorResult(error51);
+  const result = toErrorResult2(error51);
   return {
     isError: true,
     content: [{ type: "text", text: result.message }],
@@ -47557,7 +47561,7 @@ function toMcpError(error51) {
 // src/gpt-image/tools/edit-image.ts
 function assertImageCount(input) {
   if (input.image_paths.length < 1 || input.image_paths.length > 8) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       "Editing requires between one and eight input images"
     );
@@ -47566,22 +47570,22 @@ function assertImageCount(input) {
 function assertMaskValid(images, mask) {
   const first = images[0];
   if (first === void 0) {
-    throw new AppError(
+    throw new AppError2(
       "INTERNAL_ERROR",
       "Input snapshots were not prepared correctly"
     );
   }
   if (mask.info.format !== "png" || mask.info.mimeType !== "image/png") {
-    throw new AppError("INPUT_FILE_INVALID", "Edit mask must be a PNG image");
+    throw new AppError2("INPUT_FILE_INVALID", "Edit mask must be a PNG image");
   }
   if (!mask.info.hasAlpha) {
-    throw new AppError(
+    throw new AppError2(
       "INPUT_FILE_INVALID",
       "Edit mask PNG must contain an alpha channel"
     );
   }
   if (mask.info.width !== first.info.width || mask.info.height !== first.info.height) {
-    throw new AppError(
+    throw new AppError2(
       "INPUT_FILE_INVALID",
       "Edit mask dimensions must match the first input image"
     );
@@ -47590,16 +47594,16 @@ function assertMaskValid(images, mask) {
 function assertMarkupValid(images, markup) {
   const first = images[0];
   if (first === void 0) {
-    throw new AppError(
+    throw new AppError2(
       "INTERNAL_ERROR",
       "Input snapshots were not prepared correctly"
     );
   }
   if (markup.info.format !== "png" || markup.info.mimeType !== "image/png") {
-    throw new AppError("INPUT_FILE_INVALID", "Edit markup must be a PNG image");
+    throw new AppError2("INPUT_FILE_INVALID", "Edit markup must be a PNG image");
   }
   if (!markup.info.hasAlpha) {
-    throw new AppError(
+    throw new AppError2(
       "INPUT_FILE_INVALID",
       "Edit markup PNG must contain an alpha channel"
     );
@@ -47609,7 +47613,7 @@ function assertMarkupValid(images, markup) {
   const mayBeRotated = first.info.format === "jpeg" || first.info.format === "webp";
   const matchesTransposed = mayBeRotated && width === first.info.height && height === first.info.width;
   if (!matchesStored && !matchesTransposed) {
-    throw new AppError(
+    throw new AppError2(
       "INPUT_FILE_INVALID",
       "Edit markup dimensions must match the first input image"
     );
@@ -47649,7 +47653,7 @@ async function editImage(input, context, signal) {
   if (resolvedInputs.some(
     (resolved) => isSamePath(resolved.absolutePath, outputIdentity.absolutePath)
   )) {
-    throw new AppError(
+    throw new AppError2(
       "INVALID_INPUT",
       "Output path must not identify an edit input, mask, or markup layer"
     );
@@ -47673,7 +47677,7 @@ async function editImage(input, context, signal) {
     try {
       signal?.throwIfAborted();
       if (snapshotSet.snapshots.length !== resolvedInputs.length) {
-        throw new AppError(
+        throw new AppError2(
           "INTERNAL_ERROR",
           "Input snapshots were not prepared correctly"
         );
@@ -47686,7 +47690,7 @@ async function editImage(input, context, signal) {
       if (maskSnapshot !== void 0) {
         assertMaskValid(imageSnapshots, maskSnapshot);
       } else if (resolvedMask !== void 0) {
-        throw new AppError(
+        throw new AppError2(
           "INTERNAL_ERROR",
           "Mask snapshot was not prepared correctly"
         );
@@ -47695,7 +47699,7 @@ async function editImage(input, context, signal) {
       if (markupSnapshot !== void 0) {
         assertMarkupValid(imageSnapshots, markupSnapshot);
       } else if (resolvedMarkup !== void 0) {
-        throw new AppError(
+        throw new AppError2(
           "INTERNAL_ERROR",
           "Markup snapshot was not prepared correctly"
         );
@@ -47752,7 +47756,7 @@ async function editImage(input, context, signal) {
     }
     if (result === void 0) {
       return disposeAfterFailure(
-        new AppError("INTERNAL_ERROR", "Edit result was not constructed")
+        new AppError2("INTERNAL_ERROR", "Edit result was not constructed")
       );
     }
     try {
@@ -47934,16 +47938,16 @@ var GENERATE_DESCRIPTION = `Generate one image with the selected GPT Image model
 var EDIT_TITLE = "Edit images";
 var EDIT_DESCRIPTION = "Edit one to eight workspace images and publish one new output file without modifying the inputs.";
 function errorCode(error51) {
-  return toErrorResult(error51).code;
+  return toErrorResult2(error51).code;
 }
 function parseToolInput(schema, input) {
   try {
     return schema.parse(input);
   } catch (error51) {
-    if (error51 instanceof AppError) {
+    if (error51 instanceof AppError2) {
       throw error51;
     }
-    throw new AppError("INVALID_INPUT", "Image tool input is invalid");
+    throw new AppError2("INVALID_INPUT", "Image tool input is invalid");
   }
 }
 function objectJsonSchema(schema, io) {
@@ -47952,7 +47956,7 @@ function objectJsonSchema(schema, io) {
     io
   });
   if (jsonSchema.type !== "object") {
-    throw new AppError(
+    throw new AppError2(
       "INTERNAL_ERROR",
       "Tool schema must advertise a JSON object"
     );
@@ -48162,7 +48166,7 @@ function createImageServer(dependencies) {
         return runEdit(request.params.arguments, extra.signal);
       default:
         return toolFailure(
-          new AppError("INVALID_INPUT", "Requested image tool is not available")
+          new AppError2("INVALID_INPUT", "Requested image tool is not available")
         );
     }
   };
@@ -48199,7 +48203,7 @@ async function main() {
     } catch (error51) {
       logger.log("server_error", {
         phase: "startup",
-        code: toErrorResult(error51).code
+        code: toErrorResult2(error51).code
       });
     }
   }
@@ -48238,7 +48242,7 @@ async function main() {
       } catch (error51) {
         logger.log("server_error", {
           phase: "shutdown",
-          code: toErrorResult(error51).code
+          code: toErrorResult2(error51).code
         });
       } finally {
         removeProcessListeners();
@@ -48276,7 +48280,7 @@ async function main() {
   } catch (error51) {
     logger.log("server_error", {
       phase: "startup",
-      code: toErrorResult(error51).code
+      code: toErrorResult2(error51).code
     });
     await shutdown(1);
   }
@@ -48284,7 +48288,7 @@ async function main() {
 void main().catch((error51) => {
   logger.log("server_error", {
     phase: "startup",
-    code: toErrorResult(error51).code
+    code: toErrorResult2(error51).code
   });
   process.exitCode = 1;
 });

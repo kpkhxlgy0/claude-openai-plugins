@@ -1,47 +1,30 @@
+import {
+  AppError as SharedAppError,
+  toErrorResult as sharedToErrorResult,
+  type ErrorResult as SharedErrorResult,
+  type SharedErrorCode,
+} from "../shared/errors.ts";
+
 export type ErrorCode =
+  | SharedErrorCode
   | "CONFIG_MISSING"
-  | "CONFIG_INVALID"
-  | "INVALID_INPUT"
-  | "WORKSPACE_ROOT_REQUIRED"
-  | "PATH_OUTSIDE_WORKSPACE"
   | "INPUT_FILE_INVALID"
-  | "OUTPUT_EXISTS"
   | "AUTHENTICATION_FAILED"
   | "MODERATION_BLOCKED"
-  | "RATE_LIMITED"
   | "PROVIDER_FAILURE"
-  | "INVALID_PROVIDER_RESPONSE"
-  | "INTERNAL_ERROR";
+  | "INVALID_PROVIDER_RESPONSE";
 
-export class AppError extends Error {
-  constructor(
-    public readonly code: ErrorCode,
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(`${code}: ${message}`, options);
-    this.name = "AppError";
-  }
-}
+export type AppError = SharedAppError<ErrorCode>;
 
-export interface ErrorResult {
-  isError: true;
-  code: ErrorCode;
-  message: string;
-}
+// The shared class itself, not a subclass: `instanceof` has to recognize the
+// errors shared code throws. The constructor type narrows `code` to ErrorCode.
+export const AppError: new (
+  code: ErrorCode,
+  message: string,
+  options?: ErrorOptions,
+) => AppError = SharedAppError;
 
-export function toErrorResult(error: unknown): ErrorResult {
-  if (error instanceof AppError) {
-    return {
-      isError: true,
-      code: error.code,
-      message: error.message,
-    };
-  }
+export type ErrorResult = SharedErrorResult<ErrorCode>;
 
-  return {
-    isError: true,
-    code: "INTERNAL_ERROR",
-    message: "INTERNAL_ERROR: An unexpected error occurred",
-  };
-}
+export const toErrorResult: (error: unknown) => ErrorResult =
+  sharedToErrorResult<ErrorCode>;
