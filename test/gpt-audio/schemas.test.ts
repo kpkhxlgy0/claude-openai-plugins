@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  fetchAudioResultSchema,
+  generateAudioSchema,
+  statusSchema,
+} from "../../src/gpt-audio/schemas.ts";
+
+const base = { description: "soft rain on leaves", seconds: 1 } as const;
+const TASK_ID = `audiogen_${"0".repeat(32)}`;
+
+function acceptsGenerate(input: unknown): boolean {
+  return generateAudioSchema.safeParse(input).success;
+}
+
+function acceptsFetch(input: unknown): boolean {
+  return fetchAudioResultSchema.safeParse(input).success;
+}
+
+test("statusSchema accepts an empty object only", () => {
+  assert.deepEqual(statusSchema.parse({}), {});
+  assert.equal(statusSchema.safeParse({ unexpected: true }).success, false);
+});
+
+test("generateAudioSchema keeps a multi-line description unchanged", () => {
+  const parsed = generateAudioSchema.parse({ description: "a\nb", seconds: 1 });
+  assert.deepEqual(parsed, { description: "a\nb", seconds: 1 });
+});
+
+test("generateAudioSchema does not trim the description", () => {
+  const description = "  wind \n";
+  assert.equal(
+    generateAudioSchema.parse({ ...base, description }).description,
+    description,
+  );
+});
+
+test("seconds is normalized to one decimal place", () => {
+  const seconds = 0.30000000000000004;
+  assert.notEqual(seconds, 0.3);
+  assert.equal(generateAudioSchema.parse({ ...base, seconds }).seconds, 0.3);
+});
+
+test("seconds accepts every tenth from 0.1 to 180", () => {
+  for (let tenths = 1; tenths <= 1800; tenths += 1) {
+    const seconds = tenths / 10;
+    assert.equal(generateAudioSchema.parse({ ...base, seconds }).seconds, seconds);
+  }
+});
+
+test("seconds rejects values out of range, finer than a tenth, or not numbers", () => {
+  for (const seconds of [
+    0,
+    -1,
+    0.05,
+    0.25,
+    1.0001,
+    180.1,
+    NaN,
+    Infinity,
+    "1",
+    null,
+    undefined,
+  ]) {
+    assert.equal(acceptsGenerate({ ...base, seconds }), false, String(seconds));
+  }
+});
+
+test("description length is counted in code points", () => {
+  assert.equal(acceptsGenerate({ ...base, description: "" }), false);
+  assert.equal(acceptsGenerate({ ...base, description: "a".repeat(2000) }), true);
+  assert.equal(acceptsGenerate({ ...base, description: "a".repeat(2001) }), false);
+
+  const emoji = "\u{1F600}";
+  assert.equal(emoji.length, 2);
+  assert.equal(acceptsGenerate({ ...base, description: emoji.repeat(2000) }), true);
+  assert.equal(acceptsGenerate({ ...base, description: emoji.repeat(2001) }), false);
+});
+
+test("description rejects every control character except a line feed", () => {
+  const controls = [
+    ...Array.from({ length: 0x20 }, (_, index) => index),
+    ...Array.from({ length: 0x21 }, (_, index) => 0x7f + index),
+  ];
+  for (const codePoint of controls) {
+    assert.equal(
+      acceptsGenerate({
+        ...base,
+        description: `a${String.fromCodePoint(codePoint)}b`,
+      }),
+      codePoint === 0x0a,
+      `U+${codePoint.toString(16).padStart(4, "0")}`,
+    );
+  }
+  assert.equal(acceptsGenerate({ ...base, description: "a b~c\u00a0d" }), true);
+});
+
+test("description rejects a lone surrogate", () => {
+  for (const description of ["\uD83D", "a\uD83Db", "\uDE00", "\uDE00\uD83D"]) {
+    assert.equal(acceptsGenerate({ ...base, description }), false);
+  }
+});
+
+test("seed accepts safe non-negative integers only", () => {
+  for (const seed of [0, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(generateAudioSchema.parse({ ...base, seed }).seed, seed);
+  }
+  for (const seed of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "1"]) {
+    assert.equal(acceptsGenerate({ ...base, seed }), false, String(seed));
+  }
+});
+
+test("output_path and workspace_root are bounded optional strings", () => {
+  for (const [accepts, input] of [
+    [acceptsGenerate, base],
+    [acceptsFetch, { task_id: TASK_ID }],
+  ] as const) {
+    assert.equal(accepts({ ...input, output_path: "a".repeat(1024) }), true);
+    assert.equal(accepts({ ...input, output_path: "a".repeat(1025) }), false);
+    assert.equal(accepts({ ...input, output_path: "" }), false);
+    assert.equal(accepts({ ...input, workspace_root: "a".repeat(4096) }), true);
+    assert.equal(accepts({ ...input, workspace_root: "a".repeat(4097) }), false);
+    assert.equal(accepts({ ...input, workspace_root: "" }), false);
+  }
+});
+
+test("unknown keys are rejected", () => {
+  assert.equal(acceptsGenerate({ ...base, genres: [] }), false);
+  assert.equal(acceptsFetch({ task_id: TASK_ID, seconds: 1 }), false);
+});
+
+test("task_id has to match the whole task ID pattern", () => {
+  assert.deepEqual(fetchAudioResultSchema.parse({ task_id: TASK_ID }), {
+    task_id: TASK_ID,
+  });
+  for (const task_id of [
+    "audiogen_XYZ",
+    "../x",
+    ` ${TASK_ID}`,
+    `${TASK_ID} `,
+    `${TASK_ID}\n`,
+    `audiogen_${"0".repeat(15)}`,
+    `audiogen_${"0".repeat(65)}`,
+    undefined,
+  ]) {
+    assert.equal(acceptsFetch({ task_id }), false, String(task_id));
+  }
+});

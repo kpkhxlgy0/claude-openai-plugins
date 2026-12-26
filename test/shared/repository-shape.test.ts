@@ -46,7 +46,7 @@ test("package scripts and engines match the scaffold contract", async () => {
   assert.equal(pkg.engines.node, ">=20");
   assert.deepEqual(pkg.scripts, {
     typecheck: "tsc --noEmit",
-    test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts",
+    test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts test/gpt-audio/*.test.ts",
     build: "node scripts/build.mjs",
     "test:dist": "tsx --test test/gpt-image/dist/*.test.ts",
     "test:host": "tsx --test test/gpt-image/host/*.smoke.ts",

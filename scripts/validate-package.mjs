@@ -111,7 +111,7 @@ const EXPECTED_DEV_DEPENDENCIES = {
 
 const REQUIRED_SCRIPTS = {
   typecheck: "tsc --noEmit",
-  test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts",
+  test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts test/gpt-audio/*.test.ts",
   build: "node scripts/build.mjs",
   "test:dist": "tsx --test test/gpt-image/dist/*.test.ts",
   "test:host": "tsx --test test/gpt-image/host/*.smoke.ts",

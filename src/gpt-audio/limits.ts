@@ -1,0 +1,11 @@
+export const CODEX_TIMEOUT_MS = 15 * 60 * 1000;
+export const CODEX_QUICK_TIMEOUT_MS = 10_000;
+export const DOWNLOAD_TIMEOUT_MS = 120_000;
+export const MAX_AUDIO_BYTES = 64 * 1024 * 1024;
+export const MAX_PENDING_REQUESTS = 8;
+export const LOW_PEAK_DBFS = -30;
+export const DURATION_TOLERANCE_SECONDS = 0.05;
+export const TESTED_CODEX_VERSION = "0.180.0";
+export const DEFAULT_RELATIVE_OUTPUT_DIR = ".claude/generated-audio/gpt-audio";
+export const TASK_ID_PATTERN = /^audiogen_[0-9a-f]{16,64}$/;
+export const MAX_SEED = Number.MAX_SAFE_INTEGER;
