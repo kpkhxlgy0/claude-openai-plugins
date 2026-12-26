@@ -87,7 +87,7 @@ function auditRun(
   exit: CodexExit = EXIT_OK,
   expected: ExpectedGeneration = EXPECTED,
 ): AuditReport {
-  return auditGeneration({ events: parseAll(lines), exit }, expected);
+  return auditGeneration({ events: parseAll(lines), exit, damagedLines: 0 }, expected);
 }
 
 function auditFetchRun(
@@ -95,18 +95,25 @@ function auditFetchRun(
   exit: CodexExit = EXIT_OK,
   taskId = FIXTURE_TASK_ID,
 ): AuditReport {
-  return auditFetch({ events: parseAll(lines), exit }, taskId);
+  return auditFetch({ events: parseAll(lines), exit, damagedLines: 0 }, taskId);
 }
 
 function assertFailed(
   report: AuditReport,
   failure: ErrorCode,
   generationCalls: number | null,
-  label?: string,
+  label = `expected ${failure}`,
 ): void {
   assert.equal(report.failure, failure, label);
   assert.equal(report.generationCalls, generationCalls, label);
   assert.equal(report.receipt, null, label);
+}
+
+/** A call line whose item lacks one key. */
+function without(line: string, key: "id" | "arguments"): string {
+  const event = JSON.parse(line);
+  delete event.item[key];
+  return JSON.stringify(event);
 }
 
 /** A completed call line whose result content is replaced. */
@@ -234,6 +241,52 @@ test("auditGeneration counts a call once however its events arrive", () => {
   assert.equal(report.generationCalls, 1);
 });
 
+test("auditGeneration counts a call under an event type it does not know", () => {
+  const [second = ""] = generation({ id: "item_2" });
+  const line = second.replace('"item.started"', '"item.failed"');
+  const report = auditRun(envelope([...generation(), line]));
+  assertFailed(report, "GENERATION_COUNT_MISMATCH", 2);
+  assert.equal(report.recoverable, false);
+
+  // Under the id of the first call it is one more event of that call.
+  const [same = ""] = generation();
+  const sameCall = same.replace('"item.started"', '"item.failed"');
+  assert.equal(auditRun(envelope([...generation(), sameCall])).generationCalls, 1);
+});
+
+test("a generation call without an id never passes auditGeneration", () => {
+  const [started = "", completed = ""] = generation().map((line) => without(line, "id"));
+  const lone = auditRun(envelope([completed]));
+  assertFailed(lone, "UNEXPECTED_SOUND_CALL", 1, "alone");
+  assert.equal(lone.recoverable, false);
+  assert.equal(lone.taskId, FIXTURE_TASK_ID);
+
+  // Nothing ties events without an id together, so each one is its own call.
+  const runs: Array<[string, string[], number]> = [
+    ["two events", [started, completed], 2],
+    ["next to a normal call", [...generation(), completed], 2],
+    ["two events next to a normal call", [...generation(), started, completed], 3],
+  ];
+  for (const [label, lines, generationCalls] of runs) {
+    const report = auditRun(envelope(lines));
+    assertFailed(report, "GENERATION_COUNT_MISMATCH", generationCalls, label);
+    assert.equal(report.recoverable, false, label);
+  }
+});
+
+test("another sound call without an id never passes auditGeneration", () => {
+  for (const [label, lines] of [
+    ["other tool", call(EXTEND)],
+    ["result call for the same task", resultCall()],
+  ] as const) {
+    const [, completed = ""] = lines;
+    const report = auditRun(envelope([...generation(), without(completed, "id")]));
+    assertFailed(report, "UNEXPECTED_SOUND_CALL", 1, label);
+    assert.equal(report.recoverable, false, label);
+    assert.equal(report.taskId, FIXTURE_TASK_ID, label);
+  }
+});
+
 test("auditGeneration needs the exact arguments", () => {
   const variants: Record<string, unknown> = {
     "one letter of the description": {
@@ -262,6 +315,49 @@ test("auditGeneration rejects arguments that changed between two events", () => 
     const report = auditRun(envelope(lines));
     assertFailed(report, "REQUEST_MISMATCH", 1);
     assert.equal(report.recoverable, false);
+  }
+});
+
+test("auditGeneration skips an event that does not state its arguments", () => {
+  const [started = "", completed = ""] = generation();
+  for (const lines of [
+    [started, without(completed, "arguments")],
+    [without(started, "arguments"), completed],
+  ]) {
+    const report = auditRun(envelope(lines));
+    assert.equal(report.failure, null);
+    assert.equal(report.recoverable, true);
+  }
+
+  const [, completedNull = ""] = generation({ arguments: null });
+  const mismatches: Array<[string, string[]]> = [
+    ["completed null", [started, completedNull]],
+    ["none at all", [started, completed].map((line) => without(line, "arguments"))],
+  ];
+  for (const [label, lines] of mismatches) {
+    const report = auditRun(envelope(lines));
+    assertFailed(report, "REQUEST_MISMATCH", 1, label);
+    assert.equal(report.recoverable, false, label);
+  }
+});
+
+test("both audits skip a result call event that does not state its arguments", () => {
+  const [started = "", completed = ""] = resultCall();
+  const [, completedNull = ""] = resultCall({ arguments: null });
+  const runs: Array<[string, string[], ErrorCode | null]> = [
+    ["completed without", [started, without(completed, "arguments")], null],
+    ["started without", [without(started, "arguments"), completed], null],
+    ["completed null", [started, completedNull], "UNEXPECTED_SOUND_CALL"],
+    [
+      "none at all",
+      [started, completed].map((line) => without(line, "arguments")),
+      "UNEXPECTED_SOUND_CALL",
+    ],
+  ];
+  for (const [label, lines, failure] of runs) {
+    assert.equal(auditFetchRun(envelope(lines)).failure, failure, `fetch: ${label}`);
+    const generated = auditRun(envelope([...generation(), ...lines]));
+    assert.equal(generated.failure, failure, `generate: ${label}`);
   }
 });
 
@@ -485,8 +581,48 @@ test("auditGeneration reports the first violation in the fixed order", () => {
   assertFailed(auditRun(envelope(extend)), "SOUND_TOOL_NOT_CALLED", 0);
 });
 
-test("the audits never throw on malformed events", () => {
-  const items: unknown[] = [
+test("a damaged event line fails both audits", () => {
+  const generated = {
+    events: parseAll(loadFixtureLines("generate")),
+    exit: EXIT_OK,
+    damagedLines: 1,
+  };
+  const report = auditGeneration(generated, EXPECTED);
+  assertFailed(report, "CODEX_FAILED", 1);
+  assert.equal(report.recoverable, true);
+  assert.equal(report.taskId, FIXTURE_TASK_ID);
+
+  const fetched = {
+    events: parseAll(loadFixtureLines("fetch")),
+    exit: EXIT_OK,
+    damagedLines: 1,
+  };
+  const fetchReport = auditFetch(fetched, FIXTURE_TASK_ID);
+  assertFailed(fetchReport, "CODEX_FAILED", 0);
+  assert.equal(fetchReport.recoverable, true);
+  assert.equal(fetchReport.taskId, FIXTURE_TASK_ID);
+
+  // It ranks with the other CODEX_FAILED causes: after a timeout, before agents.
+  const exit: CodexExit = { kind: "timeout" };
+  assert.equal(auditGeneration({ ...generated, exit }, EXPECTED).failure, "TIMEOUT");
+  assert.equal(auditFetch({ ...fetched, exit }, FIXTURE_TASK_ID).failure, "TIMEOUT");
+  const events = parseAll(envelope([AGENT_LINE, ...generation()]));
+  assert.equal(
+    auditGeneration({ ...generated, events }, EXPECTED).failure,
+    "CODEX_FAILED",
+  );
+});
+
+const ANY_EVENT_TYPE = ["item.started", "item.completed", "item.unheard_of", "surprise"];
+
+function underAnyEventType(items: readonly unknown[]): string[] {
+  return items.flatMap((item) =>
+    ANY_EVENT_TYPE.map((type) => JSON.stringify({ type, item })),
+  );
+}
+
+test("the audits ignore malformed items that are not sound calls", () => {
+  const malformed = underAnyEventType([
     null,
     1,
     "item",
@@ -494,14 +630,7 @@ test("the audits never throw on malformed events", () => {
     {},
     { type: "mcp_tool_call" },
     { type: "mcp_tool_call", server: "codex_apps", tool: 1, id: "item_7" },
-    { type: "mcp_tool_call", server: "codex_apps", tool: GENERATE },
-    { type: "mcp_tool_call", server: "codex_apps", tool: GENERATE, id: 7 },
-  ];
-  const malformed = items.flatMap((item) =>
-    ["item.started", "item.completed", "item.unheard_of", "surprise"].map((type) =>
-      JSON.stringify({ type, item }),
-    ),
-  );
+  ]);
 
   const generated = auditRun([...malformed, ...loadFixtureLines("generate")]);
   assert.equal(generated.failure, null);
@@ -510,7 +639,23 @@ test("the audits never throw on malformed events", () => {
     auditFetchRun([...malformed, ...loadFixtureLines("fetch")]).failure,
     null,
   );
+});
 
+test("the audits count every generation event that has no usable id", () => {
+  const item = { type: "mcp_tool_call", server: "codex_apps", tool: GENERATE };
+  const lines = underAnyEventType([item, { ...item, id: 7 }, { ...item, id: "" }]);
+  assert.equal(lines.length, 12);
+
+  const generated = auditRun([...lines, ...loadFixtureLines("generate")]);
+  assertFailed(generated, "GENERATION_COUNT_MISMATCH", 13);
+  assert.equal(generated.recoverable, false);
+
+  const fetched = auditFetchRun([...lines, ...loadFixtureLines("fetch")]);
+  assertFailed(fetched, "GENERATION_COUNT_MISMATCH", 12);
+  assert.equal(fetched.recoverable, true);
+});
+
+test("auditGeneration tolerates a result of any shape", () => {
   const [started = "", completed = ""] = generation();
   for (const content of [null, 1, "content", {}, [], [null, 1, "text", []]]) {
     const line = withContent(completed, () => content);
@@ -561,6 +706,27 @@ test("auditFetch rejects any generation call", () => {
   assertFailed(report, "GENERATION_COUNT_MISMATCH", 1);
   assert.equal(report.taskId, FIXTURE_TASK_ID);
   assert.equal(report.recoverable, true);
+});
+
+test("a sound call without an id never passes auditFetch", () => {
+  const withoutId = ([, completed = ""]: string[]): string => without(completed, "id");
+  const fixture = loadFixtureLines("fetch");
+  const runs: Array<[string, string[], ErrorCode, number]> = [
+    [
+      "generation",
+      [...fixture, withoutId(generation())],
+      "GENERATION_COUNT_MISMATCH",
+      1,
+    ],
+    ["other tool", [...fixture, withoutId(call(EXTEND))], "UNEXPECTED_SOUND_CALL", 0],
+    ["second result", [...fixture, withoutId(resultCall())], "UNEXPECTED_SOUND_CALL", 0],
+    ["only result", envelope([withoutId(resultCall())]), "UNEXPECTED_SOUND_CALL", 0],
+  ];
+  for (const [label, lines, failure, generationCalls] of runs) {
+    const report = auditFetchRun(lines);
+    assertFailed(report, failure, generationCalls, label);
+    assert.equal(report.recoverable, true, label);
+  }
 });
 
 test("auditFetch needs exactly the requested task id as arguments", () => {

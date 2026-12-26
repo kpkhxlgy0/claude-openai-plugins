@@ -9,10 +9,13 @@ export type CodexEvent = {
 export type SoundCallKind = "generate" | "get_result" | "other";
 
 export interface SoundCallEvent {
-  readonly itemId: string;
+  /** Null when the item has no usable id. */
+  readonly itemId: string | null;
   readonly kind: SoundCallKind;
+  /** "updated" for every event type other than item.started and item.completed. */
   readonly phase: "started" | "updated" | "completed";
   readonly status: "in_progress" | "completed" | "failed" | "unknown";
+  /** Undefined when the item does not state its arguments. */
   readonly arguments: unknown;
   readonly result: unknown;
 }
@@ -42,16 +45,22 @@ export function parseEventLine(line: string): CodexEvent | undefined {
   return isRecord(item) ? { ...rest, type, item } : { ...rest, type };
 }
 
-function readPhase(eventType: string): SoundCallEvent["phase"] | undefined {
+/**
+ * Whether a line looks like the remains of a JSON event. What it said is lost,
+ * and it could have been a Sound call. Other unreadable lines are only noise.
+ */
+export function isDamagedEventLine(line: string): boolean {
+  return line.trim().startsWith("{") && parseEventLine(line) === undefined;
+}
+
+function readPhase(eventType: string): SoundCallEvent["phase"] {
   switch (eventType) {
     case "item.started":
       return "started";
-    case "item.updated":
-      return "updated";
     case "item.completed":
       return "completed";
     default:
-      return undefined;
+      return "updated";
   }
 }
 
@@ -72,19 +81,21 @@ function readStatus(status: unknown): SoundCallEvent["status"] {
     : "unknown";
 }
 
-/** Reads an event of a Sound tool call; any other event gives undefined. */
+/**
+ * Reads an event of a Sound tool call; any other event gives undefined. Only the
+ * item decides: an event type this code does not know, or an item without a
+ * usable id, must not hide a paid call.
+ */
 export function readSoundCall(event: CodexEvent): SoundCallEvent | undefined {
-  const phase = readPhase(event.type);
   const item: unknown = event.item;
-  if (phase === undefined || !isRecord(item)) return undefined;
+  if (!isRecord(item)) return undefined;
   const { id, type, server, tool } = item;
   if (type !== "mcp_tool_call" || server !== SOUND_SERVER) return undefined;
   if (typeof tool !== "string" || !tool.startsWith(SOUND_TOOL_PREFIX)) return undefined;
-  if (typeof id !== "string") return undefined;
   return {
-    itemId: id,
+    itemId: typeof id === "string" && id !== "" ? id : null,
     kind: readKind(tool),
-    phase,
+    phase: readPhase(event.type),
     status: readStatus(item["status"]),
     arguments: item["arguments"],
     result: item["result"],

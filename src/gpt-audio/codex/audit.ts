@@ -29,6 +29,8 @@ export type CodexExit =
 export interface CodexRunFacts {
   readonly events: readonly CodexEvent[];
   readonly exit: CodexExit;
+  /** Output lines that isDamagedEventLine recognized. */
+  readonly damagedLines: number;
 }
 
 export interface AuditReport {
@@ -42,9 +44,13 @@ export interface AuditReport {
   readonly receipt: WavReceipt | null;
 }
 
-/** One Sound call: all events that carry the same item id. */
+/** One Sound call: all events that carry the same item id, or one without any. */
 interface SoundCall {
-  /** The arguments of every event, so that a change between two of them shows. */
+  readonly hasId: boolean;
+  /**
+   * The arguments of every event that states them, so that a change between two
+   * events shows.
+   */
   readonly arguments: readonly unknown[];
   readonly status: SoundCallEvent["status"];
   readonly result: unknown;
@@ -59,7 +65,10 @@ type Verdict = ErrorCode | WavReceipt;
 function summarizeCall(events: readonly SoundCallEvent[]): SoundCall {
   const completed = events.filter((event) => event.phase === "completed").at(-1);
   return {
-    arguments: events.map((event) => event.arguments),
+    hasId: events.every((event) => event.itemId !== null),
+    arguments: events
+      .map((event) => event.arguments)
+      .filter((args) => args !== undefined),
     // A call without a completed event is still running, whatever it says.
     status: completed?.status ?? "in_progress",
     result: (completed ?? events.at(-1))?.result,
@@ -67,7 +76,7 @@ function summarizeCall(events: readonly SoundCallEvent[]): SoundCall {
 }
 
 function collectSoundCalls(events: readonly CodexEvent[]): SoundCalls {
-  const byItemId: Record<SoundCallKind, Map<string, SoundCallEvent[]>> = {
+  const byItemId: Record<SoundCallKind, Map<string | symbol, SoundCallEvent[]>> = {
     generate: new Map(),
     get_result: new Map(),
     other: new Map(),
@@ -76,8 +85,10 @@ function collectSoundCalls(events: readonly CodexEvent[]): SoundCalls {
     const call = readSoundCall(event);
     if (call === undefined) continue;
     const calls = byItemId[call.kind];
-    const seen = calls.get(call.itemId);
-    if (seen === undefined) calls.set(call.itemId, [call]);
+    // Nothing ties events without an id together: each one is a call of its own.
+    const key = call.itemId ?? Symbol("no id");
+    const seen = calls.get(key);
+    if (seen === undefined) calls.set(key, [call]);
     else seen.push(call);
   }
   return {
@@ -85,6 +96,18 @@ function collectSoundCalls(events: readonly CodexEvent[]): SoundCalls {
     get_result: [...byItemId.get_result.values()].map(summarizeCall),
     other: [...byItemId.other.values()].map(summarizeCall),
   };
+}
+
+function hasCallWithoutId(calls: SoundCalls): boolean {
+  return Object.values(calls).some((group) => group.some((call) => !call.hasId));
+}
+
+/** An event may leave its arguments out, but at least one has to state them. */
+function argumentsSatisfy(
+  call: SoundCall,
+  accepts: (args: unknown) => boolean,
+): boolean {
+  return call.arguments.length > 0 && call.arguments.every(accepts);
 }
 
 function countGenerations(facts: CodexRunFacts, calls: SoundCalls): number | null {
@@ -133,11 +156,12 @@ function readReceipt(result: unknown): WavReceipt | null {
 }
 
 /** The checks both audits start with: how the run ended and who took part. */
-function findRunFailure({ events, exit }: CodexRunFacts): ErrorCode | null {
+function findRunFailure({ events, exit, damagedLines }: CodexRunFacts): ErrorCode | null {
   if (exit.kind === "timeout") return "TIMEOUT";
   if (
     exit.kind === "output_limit" ||
     exit.code !== 0 ||
+    damagedLines > 0 ||
     events.some((event) => event.type === "turn.failed") ||
     !events.some((event) => event.type === "turn.completed")
   ) {
@@ -147,13 +171,16 @@ function findRunFailure({ events, exit }: CodexRunFacts): ErrorCode | null {
 }
 
 function asksForTask(call: SoundCall, taskId: string): boolean {
-  return call.arguments.every((args) => isRecord(args) && args["task_id"] === taskId);
+  return argumentsSatisfy(
+    call,
+    (args) => isRecord(args) && args["task_id"] === taskId,
+  );
 }
 
 function asksForTaskOnly(call: SoundCall, taskId: string): boolean {
-  return (
-    asksForTask(call, taskId) &&
-    call.arguments.every((args) => hasExactKeys(args, ["task_id"]))
+  return argumentsSatisfy(
+    call,
+    (args) => hasExactKeys(args, ["task_id"]) && args["task_id"] === taskId,
   );
 }
 
@@ -181,7 +208,8 @@ export function auditGeneration(
   const taskId = readTaskId(generation?.result);
   const argumentsMatch =
     generation !== undefined &&
-    generation.arguments.every((args) => generationArgumentsMatch(args, expected));
+    argumentsSatisfy(generation, (args) => generationArgumentsMatch(args, expected));
+  const callWithoutId = hasCallWithoutId(calls);
 
   const judge = (): Verdict => {
     const runFailure = findRunFailure(facts);
@@ -194,6 +222,7 @@ export function auditGeneration(
     if (!argumentsMatch) return "REQUEST_MISMATCH";
     if (generation.status !== "completed") return "GENERATION_FAILED";
     if (
+      callWithoutId ||
       calls.other.length > 0 ||
       calls.get_result.some((call) => taskId === null || !asksForTask(call, taskId))
     ) {
@@ -213,7 +242,10 @@ export function auditGeneration(
       generationCalls: countGenerations(facts, calls),
       taskId,
       recoverable:
-        argumentsMatch && taskId !== null && !facts.events.some(isAgentActivity),
+        argumentsMatch &&
+        taskId !== null &&
+        !callWithoutId &&
+        !facts.events.some(isAgentActivity),
     },
     judge(),
   );
@@ -231,6 +263,7 @@ export function auditFetch(facts: CodexRunFacts, taskId: string): AuditReport {
     if (runFailure !== null) return runFailure;
     if (calls.generate.length > 0) return "GENERATION_COUNT_MISMATCH";
     if (
+      hasCallWithoutId(calls) ||
       calls.other.length > 0 ||
       calls.get_result.some((call) => !asksForTaskOnly(call, taskId))
     ) {

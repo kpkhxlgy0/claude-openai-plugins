@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isAgentActivity,
+  isDamagedEventLine,
   parseEventLine,
   readSoundCall,
   readTaskId,
@@ -73,6 +74,27 @@ test("parseEventLine keeps an event whose item is not an object, without the ite
   }
 });
 
+test("isDamagedEventLine recognizes the remains of an event line", () => {
+  const [line = ""] = loadFixtureLines("generate");
+  for (const damaged of [
+    '{"type":',
+    line.slice(0, -1),
+    `  ${line.slice(0, 20)}`,
+    `${line}${line}`,
+    "{",
+    "{}",
+    '{"type":1}',
+  ]) {
+    assert.equal(isDamagedEventLine(damaged), true, damaged);
+  }
+  for (const noise of ["", "  ", "\r", "warning: x", "null", "[]", line.slice(1)]) {
+    assert.equal(isDamagedEventLine(noise), false, noise);
+  }
+  for (const intact of [...loadFixtureLines("generate"), ` ${line}\r`]) {
+    assert.equal(isDamagedEventLine(intact), false, intact);
+  }
+});
+
 test("readSoundCall finds the one generation call of the recorded run", () => {
   const calls = soundCallsIn("generate");
   assert.equal(calls.length, 2);
@@ -134,17 +156,43 @@ test("readSoundCall ignores tools of other servers and other item types", () => 
   assert.equal(readSoundCall({ type: "item.started", item }), undefined);
 });
 
-test("readSoundCall reads the phase from the event type", () => {
-  const item = {
-    id: "item_1",
-    type: "mcp_tool_call",
-    server: "codex_apps",
-    tool: "sound.generate_audio",
-    status: "in_progress",
-  };
-  assert.equal(readSoundCall({ type: "item.updated", item })?.phase, "updated");
-  assert.equal(readSoundCall({ type: "turn.completed", item }), undefined);
+const SOUND_ITEM = {
+  id: "item_1",
+  type: "mcp_tool_call",
+  server: "codex_apps",
+  tool: "sound.generate_audio",
+  status: "in_progress",
+};
+
+test("readSoundCall reads a Sound item under any event type", () => {
+  const phases = [
+    ["item.started", "started"],
+    ["item.updated", "updated"],
+    ["item.completed", "completed"],
+    ["item.failed", "updated"],
+    ["turn.completed", "updated"],
+    ["surprise", "updated"],
+  ] as const;
+  for (const [type, phase] of phases) {
+    const call = readSoundCall({ type, item: SOUND_ITEM });
+    assert.equal(call?.phase, phase, type);
+    assert.equal(call.itemId, "item_1", type);
+  }
   assert.equal(readSoundCall({ type: "item.started" }), undefined);
+});
+
+test("readSoundCall keeps a Sound call that has no usable id", () => {
+  const { id: _id, ...withoutId } = SOUND_ITEM;
+  for (const item of [
+    withoutId,
+    { ...withoutId, id: null },
+    { ...withoutId, id: 7 },
+    { ...withoutId, id: "" },
+  ]) {
+    const call = readSoundCall({ type: "item.started", item });
+    assert.equal(call?.itemId, null, JSON.stringify(item));
+    assert.equal(call.kind, "generate");
+  }
 });
 
 test("readSoundCall reports a status it does not know as unknown", () => {
