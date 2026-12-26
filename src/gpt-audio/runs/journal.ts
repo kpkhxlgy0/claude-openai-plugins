@@ -22,6 +22,7 @@ export interface RunSummary {
   tool: RunTool;
   /** "unknown" for a run whose end was never recorded. */
   outcome: RunOutcome;
+  /** Null if it is not known. */
   generation_calls: number | null;
   task_id: string | null;
   recoverable: boolean;
@@ -185,7 +186,8 @@ function summarize(run: Run): RunSummary {
     started_at: start.at,
     tool: start.tool,
     outcome: end?.outcome ?? "unknown",
-    generation_calls: end ? end.generation_calls : (generation?.calls ?? 0),
+    // Without either record, nobody knows how far the run got.
+    generation_calls: end ? end.generation_calls : (generation?.calls ?? null),
     task_id,
     recoverable,
   };
@@ -220,7 +222,10 @@ interface JournalText {
 async function readLines(file: string): Promise<JournalText> {
   const handle = await open(file, "r");
   try {
-    const { size } = await handle.stat();
+    const stats = await handle.stat();
+    // Windows also opens a directory, and calls it empty.
+    if (!stats.isFile()) throw new Error("Not a file");
+    const { size } = stats;
     const offset = Math.max(0, size - MAX_READ_BYTES);
     const buffer = Buffer.alloc(size - offset);
     let length = 0;
@@ -262,8 +267,8 @@ async function endsWithinLine(file: string): Promise<boolean> {
  * in progress: when it is interrupted, this is all that is left of it. Never holds
  * the description, a path, a link or account data.
  *
- * Methods that write reject with a fixed CONFIG_INVALID error if they cannot;
- * methods that read take whatever is usable and never reject.
+ * Methods that cannot write or read reject with a fixed CONFIG_INVALID error. Those
+ * that read skip whatever is not usable, and find nothing if there is no file yet.
  */
 export class RunJournal {
   readonly #directory: string | undefined;
@@ -404,14 +409,19 @@ export class RunJournal {
     await appendFile(file, `${unfinished ? "\n" : ""}${JSON.stringify(record)}\n`);
   }
 
-  /** Without a file that can be read there are no lines. */
+  /**
+   * Only a file that does not exist counts as empty: with any other error, there may
+   * be paid runs on record. Errors lose their text: it has paths.
+   */
   async #read(): Promise<JournalText> {
-    const nothing: JournalText = { lines: [], size: 0 };
-    if (this.#directory === undefined) return nothing;
     try {
+      if (this.#directory === undefined) throw new Error("No directory");
       return await readLines(path.join(this.#directory, FILE_NAME));
-    } catch {
-      return nothing;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return { lines: [], size: 0 };
+      }
+      throw new AppError("CONFIG_INVALID", "The run journal could not be read");
     }
   }
 
@@ -420,7 +430,10 @@ export class RunJournal {
    * another process appends between the last check and the rename is lost.
    */
   async #compact(directory: string): Promise<void> {
-    const { lines, size } = await this.#read();
+    const text = await this.#read().catch(() => undefined);
+    // The run is on record already, which is what matters to the caller.
+    if (text === undefined) return;
+    const { lines, size } = text;
     const runs = parseRuns(lines);
     if (runs.length <= this.#maxRuns * 2) return;
     const kept = runs.slice(-this.#maxRuns).flatMap((run) => run.lines);

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rmdir,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import test, { mock } from "node:test";
 import { buildFetchPrompt } from "../../src/gpt-audio/codex/prompts.ts";
@@ -220,6 +227,24 @@ test("a journal that cannot be read says nothing about the task", async () => {
   });
 });
 
+test("a paid sound is not given up because the journal file cannot be read", async () => {
+  await withPaidSound(async (tools) => {
+    const { pluginDataRoot } = tools.context.config;
+    assert.ok(pluginDataRoot !== undefined);
+    const file = path.join(pluginDataRoot, "runs.jsonl");
+    const aside = path.join(pluginDataRoot, "aside");
+    await rename(file, aside);
+    await mkdir(file);
+    assertFailure(await fetch(tools), "CONFIG_INVALID", FETCHABLE);
+    await tools.assertCodexNotStarted();
+    assert.deepEqual(await readdir(file), []);
+
+    await rmdir(file);
+    await rename(aside, file);
+    assertSuccess(await fetch(tools));
+  });
+});
+
 test("a target that exists is refused before Codex starts", async () => {
   await withPaidSound(async (tools) => {
     const target = path.join(tools.workspace, "taken.wav");
@@ -292,6 +317,20 @@ test("a fetch that breaks a rule publishes nothing and can be repeated", async (
       });
     });
   }
+});
+
+test("a fetch whose download fails can be repeated", async () => {
+  await withPaidSound(async (tools) => {
+    const context: ToolContext = {
+      ...tools.context,
+      download: () => Promise.reject(audioError("DOWNLOAD_FAILED")),
+    };
+    assertFailure(await fetch({ context }), "DOWNLOAD_FAILED", FETCHABLE);
+    assert.deepEqual(await readdir(tools.workspace), []);
+    await assertRecorded(tools, "DOWNLOAD_FAILED", FETCHABLE);
+
+    assertSuccess(await fetch(tools));
+  });
 });
 
 test("a cancelled fetch rejects with the reason and can be repeated", async () => {

@@ -160,15 +160,15 @@ function endRecord(run: string, changes: object = {}): object {
   };
 }
 
-/** Fails unless the error is the fixed one and shows nothing of `directory`. */
-function isNotWritable(directory?: string): (error: unknown) => true {
+/** Fails unless the error is this fixed one and shows nothing of `directory`. */
+function isConfigInvalid(
+  sentence: string,
+  directory?: string,
+): (error: unknown) => true {
   return (error) => {
     assert.ok(error instanceof AppError);
     assert.equal(error.code, "CONFIG_INVALID");
-    assert.equal(
-      error.message,
-      "CONFIG_INVALID: The plugin data directory is not writable",
-    );
+    assert.equal(error.message, `CONFIG_INVALID: ${sentence}`);
     assert.equal(error.cause, undefined);
     if (directory !== undefined) {
       const { stack: _, ...shown } = Object.getOwnPropertyDescriptors(error);
@@ -177,6 +177,14 @@ function isNotWritable(directory?: string): (error: unknown) => true {
     }
     return true;
   };
+}
+
+function isNotWritable(directory?: string): (error: unknown) => true {
+  return isConfigInvalid("The plugin data directory is not writable", directory);
+}
+
+function isNotReadable(directory?: string): (error: unknown) => true {
+  return isConfigInvalid("The run journal could not be read", directory);
 }
 
 test("a finished run is stored as three records and summarized", async () => {
@@ -335,7 +343,7 @@ test("an interrupted run shows its last snapshot and stays fetchable", async () 
   });
 });
 
-test("an interrupted run without a snapshot made no generation call", async () => {
+test("of an interrupted run without a snapshot, the calls are unknown", async () => {
   await withTempDirectory(async (directory) => {
     const journal = makeJournal(directory);
     await journal.start(GENERATE);
@@ -344,7 +352,7 @@ test("an interrupted run without a snapshot made no generation call", async () =
         started_at: timeOf(1),
         tool: "generate_audio",
         outcome: "unknown",
-        generation_calls: 0,
+        generation_calls: null,
         task_id: null,
         recoverable: false,
       },
@@ -358,10 +366,10 @@ test("an interrupted fetch still names its task as fetchable", async (t) => {
     name: string;
     start: RunStart;
     snapshot?: GenerationSnapshotEntry;
-    calls: number;
+    calls: number | null;
     taskId: string | null;
   }> = [
-    { name: "without a snapshot", start: FETCH, calls: 0, taskId: TASK_ID },
+    { name: "without a snapshot", start: FETCH, calls: null, taskId: TASK_ID },
     {
       name: "with an unrequested generation",
       start: FETCH,
@@ -685,8 +693,8 @@ test("a record after an unfinished last line is not lost", async (t) => {
       name: "start",
       write: (journal) => journal.start({ tool: "fetch_audio_result" }),
       expected: [
-        { outcome: "unknown", generation_calls: 0 },
-        { outcome: "unknown", generation_calls: 0 },
+        { outcome: "unknown", generation_calls: null },
+        { outcome: "unknown", generation_calls: null },
       ],
     },
     {
@@ -836,7 +844,13 @@ test("the file is compacted once it holds more than twice the runs to keep", asy
 });
 
 test("a compaction that fails does not fail the start of a run", async (t) => {
-  for (const name of ["writeFile", "rename"] as const) {
+  const cases = [
+    ["writeFile", 1],
+    ["rename", 1],
+    // Before that, the start looks for an unfinished last line.
+    ["open", 2],
+  ] as const;
+  for (const [name, calls] of cases) {
     await t.test(name, async (t: TestContext) => {
       await withTempDirectory(async (directory) => {
         const journal = makeJournal(directory, { maxRuns: 1 });
@@ -853,7 +867,7 @@ test("a compaction that fails does not fail the start of a run", async (t) => {
           mocked.mock.restore();
           syncBuiltinESMExports();
         }
-        assert.equal(mocked.mock.callCount(), 1);
+        assert.equal(mocked.mock.callCount(), calls);
         assert.equal((await journal.recent(10)).length, 3);
         assert.deepEqual(await readdir(directory), [FILE_NAME]);
 
@@ -979,12 +993,12 @@ test("start creates the directory if needed", async () => {
   });
 });
 
-test("without a directory nothing can be written and nothing is found", async () => {
+test("without a directory nothing can be written or read", async () => {
   const journal = new RunJournal(undefined);
   await assert.rejects(journal.assertWritable(), isNotWritable());
   await assert.rejects(journal.start(GENERATE), isNotWritable());
-  assert.deepEqual(await journal.recent(5), []);
-  assert.equal(await journal.findFetchable(TASK_ID), undefined);
+  await assert.rejects(journal.recent(5), isNotReadable());
+  await assert.rejects(journal.findFetchable(TASK_ID), isNotReadable());
 });
 
 test("a place that cannot be written to is reported without its path", async () => {
@@ -1000,9 +1014,41 @@ test("a place that cannot be written to is reported without its path", async () 
       await assert.rejects(journal.start(GENERATE), refused);
       await assert.rejects(journal.generationSnapshot("run-1", FETCHABLE), refused);
       await assert.rejects(journal.end("run-1", PUBLISHED), refused);
-      assert.deepEqual(await journal.recent(5), []);
-      assert.equal(await journal.findFetchable(TASK_ID), undefined);
     }
+  });
+});
+
+test("a file that cannot be read is reported without its path", async (t) => {
+  await t.test("a directory in its place", async () => {
+    await withTempDirectory(async (directory) => {
+      await fsPromises.mkdir(path.join(directory, FILE_NAME));
+      const journal = makeJournal(directory);
+      const refused = isNotReadable(directory);
+      await assert.rejects(journal.recent(5), refused);
+      await assert.rejects(journal.findFetchable(TASK_ID), refused);
+    });
+  });
+  await t.test("an error while opening it", async (t: TestContext) => {
+    await withTempDirectory(async (directory) => {
+      const journal = makeJournal(directory);
+      const run = await journal.start(GENERATE);
+      await journal.generationSnapshot(run, FETCHABLE);
+
+      const mocked = t.mock.method(fsPromises, "open", async () => {
+        const error = new Error(`EACCES: open '${directory}'`);
+        throw Object.assign(error, { code: "EACCES", path: directory });
+      });
+      syncBuiltinESMExports();
+      try {
+        const refused = isNotReadable(directory);
+        await assert.rejects(journal.recent(5), refused);
+        await assert.rejects(journal.findFetchable(TASK_ID), refused);
+      } finally {
+        mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+      assert.ok((await journal.findFetchable(TASK_ID)) !== undefined);
+    });
   });
 });
 

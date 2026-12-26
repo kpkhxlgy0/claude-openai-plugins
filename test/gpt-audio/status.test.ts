@@ -2,16 +2,22 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import test, { mock } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { inspectCodex } from "../../src/gpt-audio/codex/inspect.ts";
+import type { CodexCommand } from "../../src/gpt-audio/codex/locate.ts";
 import { loadEnvironment } from "../../src/gpt-audio/config/environment.ts";
 import { AppError, audioError } from "../../src/gpt-audio/errors.ts";
+import { RunJournal } from "../../src/gpt-audio/runs/journal.ts";
 import { fetchAudioResult } from "../../src/gpt-audio/tools/fetch.ts";
 import { generateAudio } from "../../src/gpt-audio/tools/generate.ts";
 import {
   getStatus,
   type StatusOutput,
 } from "../../src/gpt-audio/tools/status.ts";
-import type { ToolContext } from "../../src/gpt-audio/tools/types.ts";
+import type {
+  CodexGateway,
+  ToolContext,
+} from "../../src/gpt-audio/tools/types.ts";
 import {
   envelope,
   FIXTURE_TASK_ID,
@@ -37,10 +43,18 @@ function healthyStatus({ workspace }: TestToolContext): StatusOutput {
     invalid_settings: [],
     workspace_roots: [workspace],
     default_relative_output_dir: ".claude/generated-audio/gpt-audio",
+    journal_readable: true,
     recent_runs: [],
     server_version: "0.0.0-test",
   };
 }
+
+const NO_CODEX = {
+  codex_found: false,
+  codex_version: null,
+  login_method: "unknown",
+} as const;
+const NO_JOURNAL = { journal_readable: false, recent_runs: [] };
 
 /** The status with the real inspection, which asks the fake Codex. */
 function getInspectedStatus({
@@ -93,12 +107,7 @@ test("whatever cannot be read is unknown, and the rest is still there", async (t
   const fail = (): never => {
     throw new Error("unforeseen");
   };
-  const noCodex = {
-    codex_found: false,
-    codex_version: null,
-    login_method: "unknown",
-  } as const;
-  const noInspection = { ...noCodex, codex_found: true };
+  const noInspection = { ...NO_CODEX, codex_found: true };
   const cases: {
     name: string;
     sabotage: (context: ToolContext) => void;
@@ -111,12 +120,12 @@ test("whatever cannot be read is unknown, and the rest is still there", async (t
           Promise.reject(audioError("CODEX_NOT_FOUND")),
         );
       },
-      expected: noCodex,
+      expected: NO_CODEX,
     },
     {
       name: "a lookup that fails",
       sabotage: ({ codex }) => void mock.method(codex, "locate", fail),
-      expected: noCodex,
+      expected: NO_CODEX,
     },
     {
       name: "a launcher that cannot be used",
@@ -139,7 +148,7 @@ test("whatever cannot be read is unknown, and the rest is still there", async (t
           Promise.reject(new Error("unreadable")),
         );
       },
-      expected: { recent_runs: [] },
+      expected: NO_JOURNAL,
     },
     {
       name: "no roots",
@@ -153,7 +162,7 @@ test("whatever cannot be read is unknown, and the rest is still there", async (t
         mock.method(journal, "recent", fail);
         mock.method(roots, "list", fail);
       },
-      expected: { ...noCodex, recent_runs: [], workspace_roots: [] },
+      expected: { ...NO_CODEX, ...NO_JOURNAL, workspace_roots: [] },
     },
   ];
   for (const { name, sabotage, expected } of cases) {
@@ -169,6 +178,102 @@ test("whatever cannot be read is unknown, and the rest is still there", async (t
           recent_runs,
           ...expected,
         });
+      });
+    });
+  }
+});
+
+test("a journal that cannot be read is told from one without runs", async (t) => {
+  await t.test("a directory in place of the file", async () => {
+    await withToolContext({}, async (tools) => {
+      const { pluginDataRoot } = tools.context.config;
+      assert.ok(pluginDataRoot !== undefined);
+      await mkdir(path.join(pluginDataRoot, "runs.jsonl"));
+      assert.deepEqual(await getStatus(tools.context), {
+        ...healthyStatus(tools),
+        ...NO_JOURNAL,
+      });
+    });
+  });
+  await t.test("no data directory", async () => {
+    const journal = new RunJournal(undefined);
+    await withToolContext({ journal }, async (tools) => {
+      assert.deepEqual(await getStatus(tools.context), {
+        ...healthyStatus(tools),
+        ...NO_JOURNAL,
+      });
+    });
+  });
+});
+
+test("a Codex that does not answer does not hold up the rest", async (t) => {
+  const never = new Promise<never>(() => undefined);
+  let failLate = (): void => undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    failLate = () => reject(new Error("too late"));
+  });
+  const cases: [name: string, codex: Partial<CodexGateway>][] = [
+    ["the lookup never ends", { locate: () => never }],
+    ["the inspection never ends", { inspect: () => never }],
+    ["the lookup fails after the limit", { locate: () => late }],
+  ];
+  const unhandled: unknown[] = [];
+  const listener = (reason: unknown): void => void unhandled.push(reason);
+  process.on("unhandledRejection", listener);
+  try {
+    for (const [name, codex] of cases) {
+      await t.test(name, async () => {
+        await withToolContext({ codex }, async (tools) => {
+          const { context } = tools;
+          await context.journal.start({ tool: "generate_audio" });
+          const recent_runs = await context.journal.recent(5);
+          const startedAt = performance.now();
+          assert.deepEqual(await getStatus(context, { codexLimitMs: 50 }), {
+            ...healthyStatus(tools),
+            ...NO_CODEX,
+            recent_runs,
+          });
+          // Far below the limit that applies without the option.
+          assert.ok(performance.now() - startedAt < 10_000);
+        });
+      });
+    }
+    failLate();
+    await nextTurn();
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", listener);
+  }
+});
+
+test("a lookup that ends after the limit does not start Codex any more", async () => {
+  let find = (_command: CodexCommand): void => undefined;
+  const locate = () =>
+    new Promise<CodexCommand>((resolve) => {
+      find = resolve;
+    });
+  await withToolContext({ codex: { locate } }, async ({ context, fakeCodex }) => {
+    const { mock: inspections } = mock.method(context.codex, "inspect");
+    await getStatus(context, { codexLimitMs: 50 });
+    find(fakeCodex.command);
+    await nextTurn();
+    assert.equal(inspections.callCount(), 0);
+  });
+});
+
+test("the status leaves no timer behind", async (t) => {
+  const countTimers = (): number =>
+    process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  const locate = () => Promise.reject(audioError("CODEX_NOT_FOUND"));
+  for (const [name, codex] of [
+    ["Codex answers", {}],
+    ["no Codex", { locate }],
+  ] as const) {
+    await t.test(name, async () => {
+      await withToolContext({ codex }, async ({ context }) => {
+        const before = countTimers();
+        await getStatus(context);
+        assert.equal(countTimers(), before);
       });
     });
   }
@@ -278,7 +383,7 @@ test("an interrupted fetch still names its task", async () => {
     assert.deepEqual(latest, {
       tool: "fetch_audio_result",
       outcome: "unknown",
-      generation_calls: 0,
+      generation_calls: null,
       task_id: FIXTURE_TASK_ID,
       recoverable: true,
     });
