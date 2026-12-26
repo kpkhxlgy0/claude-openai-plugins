@@ -13,6 +13,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { PLUGINS } from "../../scripts/plugins.mjs";
+
 const projectRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 function isolatedGitEnvironment(): NodeJS.ProcessEnv {
@@ -329,6 +331,9 @@ async function stageEditedJson(
   );
 }
 
+const gptImage = PLUGINS.find(({ name }) => name === "gpt-image");
+assert.ok(gptImage);
+
 const validatorCases: readonly {
   readonly title: string;
   readonly change?: (fixture: ValidatorFixture) => Promise<void> | void;
@@ -380,7 +385,7 @@ const validatorCases: readonly {
         },
       ),
     rejection:
-      "gpt-image version must be exactly 0.3.0 in plugins/gpt-image/.claude-plugin/plugin.json",
+      `gpt-image version must be exactly ${gptImage.version} in plugins/gpt-image/.claude-plugin/plugin.json`,
   },
   {
     title: "rejects another version in the marketplace entry",
@@ -393,7 +398,7 @@ const validatorCases: readonly {
         },
       ),
     rejection:
-      "gpt-image version must be exactly 0.3.0 in .claude-plugin/marketplace.json",
+      `gpt-image version must be exactly ${gptImage.version} in .claude-plugin/marketplace.json`,
   },
   {
     title: "rejects another version in the plugin source",
@@ -411,7 +416,7 @@ const validatorCases: readonly {
       await stageFile(fixture, entrypoint, edited);
     },
     rejection:
-      "gpt-image version must be exactly 0.3.0 in src/gpt-image/index.ts",
+      `gpt-image version must be exactly ${gptImage.version} in src/gpt-image/index.ts`,
   },
   {
     title: "rejects a marketplace source other than the plugin directory",
@@ -430,9 +435,27 @@ const validatorCases: readonly {
     title: "rejects a plugin version in the root package.json",
     change: (fixture) =>
       stageEditedJson(fixture, "package.json", (pkg) => {
-        pkg.version = "0.3.0";
+        pkg.version = gptImage.version;
       }),
     rejection: "package.json version must be exactly 0.0.0",
+  },
+  {
+    title: "rejects another name in the lockfile",
+    change: (fixture) =>
+      stageEditedJson(fixture, "package-lock.json", (lock) => {
+        lock.name = "another-name";
+      }),
+    rejection: "package-lock.json name must match package.json",
+  },
+  {
+    title: "rejects a bundle that imports a package at runtime",
+    change: async (fixture) => {
+      const bundle = "plugins/gpt-image/dist/server.mjs";
+      const contents = await readFile(path.join(fixture.root, bundle), "utf8");
+      await stageFile(fixture, bundle, `import "left-pad";\n${contents}`);
+    },
+    rejection:
+      "plugins/gpt-image/dist/server.mjs contains a non-builtin runtime import: left-pad",
   },
 ];
 

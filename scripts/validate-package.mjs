@@ -383,6 +383,12 @@ const lockRoot = lock.packages?.[""];
 if (pkg.version !== ROOT_PACKAGE_VERSION) {
   fail(`package.json version must be exactly ${ROOT_PACKAGE_VERSION}`);
 }
+if (lock.name !== pkg.name) {
+  fail("package-lock.json name must match package.json");
+}
+if (lockRoot?.name !== pkg.name) {
+  fail("package-lock.json root package name must match package.json");
+}
 if (lock.version !== pkg.version) {
   fail("package-lock.json version must match package.json");
 }
@@ -606,8 +612,9 @@ async function validatePluginBundle(plugin, indexedSourceRoot) {
         target: "node20",
         logLevel: "silent",
       });
-      for (const input of Object.values(analysis.metafile.inputs)) {
-        for (const imported of input.imports) {
+      // Without bundling, esbuild lists the imports only on the output.
+      for (const output of Object.values(analysis.metafile.outputs)) {
+        for (const imported of output.imports) {
           if (!imported.path.startsWith("node:")) {
             fail(
               `${outfile} contains a non-builtin runtime import: ${imported.path}`,
