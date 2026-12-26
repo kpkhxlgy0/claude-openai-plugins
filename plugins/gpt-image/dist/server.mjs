@@ -45735,6 +45735,35 @@ var editImageSchema = external_exports.preprocess(injectGifSizeDefault, editObje
   return normalizeCompression(value);
 });
 
+// src/shared/untrusted-text.ts
+function isUnsafeResultTextCharacter(character) {
+  const codePoint = character.codePointAt(0);
+  return codePoint <= 31 || codePoint >= 127 && codePoint <= 159 || codePoint === 1564 || codePoint === 8206 || codePoint === 8207 || codePoint === 8232 || codePoint === 8233 || codePoint >= 8234 && codePoint <= 8238 || codePoint >= 8294 && codePoint <= 8297;
+}
+function formatUntrustedInlineData(value) {
+  let escaped = "";
+  for (const character of value) {
+    if (isUnsafeResultTextCharacter(character)) {
+      const codePoint = character.codePointAt(0);
+      escaped += `\\u${codePoint.toString(16).padStart(4, "0")}`;
+    } else {
+      escaped += character;
+    }
+  }
+  let longestBacktickRun = 0;
+  let currentBacktickRun = 0;
+  for (const character of escaped) {
+    if (character === "`") {
+      currentBacktickRun += 1;
+      longestBacktickRun = Math.max(longestBacktickRun, currentBacktickRun);
+    } else {
+      currentBacktickRun = 0;
+    }
+  }
+  const delimiter = "`".repeat(longestBacktickRun + 1);
+  return `${delimiter} ${escaped} ${delimiter}`;
+}
+
 // src/gpt-image/tools/types.ts
 import path7 from "node:path";
 import { setTimeout as scheduleTimeout3 } from "node:timers";
@@ -47355,33 +47384,6 @@ function assertOutputFormat(output, format) {
 }
 
 // src/gpt-image/tools/result.ts
-function isUnsafeResultTextCharacter(character) {
-  const codePoint = character.codePointAt(0);
-  return codePoint <= 31 || codePoint >= 127 && codePoint <= 159 || codePoint === 1564 || codePoint === 8206 || codePoint === 8207 || codePoint === 8232 || codePoint === 8233 || codePoint >= 8234 && codePoint <= 8238 || codePoint >= 8294 && codePoint <= 8297;
-}
-function formatUntrustedInlineData(value) {
-  let escaped = "";
-  for (const character of value) {
-    if (isUnsafeResultTextCharacter(character)) {
-      const codePoint = character.codePointAt(0);
-      escaped += `\\u${codePoint.toString(16).padStart(4, "0")}`;
-    } else {
-      escaped += character;
-    }
-  }
-  let longestBacktickRun = 0;
-  let currentBacktickRun = 0;
-  for (const character of escaped) {
-    if (character === "`") {
-      currentBacktickRun += 1;
-      longestBacktickRun = Math.max(longestBacktickRun, currentBacktickRun);
-    } else {
-      currentBacktickRun = 0;
-    }
-  }
-  const delimiter = "`".repeat(longestBacktickRun + 1);
-  return `${delimiter} ${escaped} ${delimiter}`;
-}
 function readNonNegativeInteger2(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
 }
