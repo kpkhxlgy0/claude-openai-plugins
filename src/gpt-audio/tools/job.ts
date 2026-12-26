@@ -10,7 +10,11 @@ import {
   type ExpectedGeneration,
   type GenerationSnapshot,
 } from "../codex/audit.ts";
-import { readSoundCall, type CodexEvent } from "../codex/events.ts";
+import {
+  isAgentActivity,
+  readSoundCall,
+  type CodexEvent,
+} from "../codex/events.ts";
 import type { CodexCommand } from "../codex/locate.ts";
 import type { CodexExecResult } from "../codex/run.ts";
 import {
@@ -26,7 +30,7 @@ import {
   makeDefaultOutputPath,
   type InspectedAudio,
 } from "../files/audio-output.ts";
-import type { RunEnd, RunStart, RunTool } from "../runs/journal.ts";
+import type { RunEnd, RunStart } from "../runs/journal.ts";
 import {
   buildFailureOutput,
   buildSuccessOutput,
@@ -37,7 +41,6 @@ import type { JobEvent, ToolCall, ToolContext } from "./types.ts";
 const MAX_LAST_MESSAGE_BYTES = 64 * 1024;
 
 export interface JobPlan {
-  readonly tool: RunTool;
   readonly prompt: string;
   readonly journalStart: RunStart;
   /** What Codex is asked to generate; generate_audio only. */
@@ -53,6 +56,7 @@ export interface JobPlan {
 }
 
 type ProgressMessage =
+  | "Waiting for an earlier audio request"
   | "Starting Codex"
   | "Still waiting for Codex"
   | "Sound generation requested"
@@ -82,9 +86,10 @@ function isAudioErrorCode(
 }
 
 /** Runs a callback that only informs: its errors must not cost a paid run. */
-function notify(callback: () => void): void {
+function notify(callback: () => unknown): void {
   try {
-    callback();
+    // An async function also passes for one that returns nothing.
+    Promise.resolve(callback()).catch(() => undefined);
   } catch {
     // Nothing depends on it.
   }
@@ -155,7 +160,8 @@ class Job {
   readonly #plan: JobPlan;
   readonly #context: ToolContext;
   readonly #call: ToolCall;
-  readonly #outputPath: string;
+  /** As requested, or the default one, chosen when it is first needed. */
+  #outputPath: string | undefined;
   #known: Knowledge;
   /** Only of a run that failed. */
   #codexMessage: string | null = null;
@@ -164,9 +170,7 @@ class Job {
     this.#plan = plan;
     this.#context = context;
     this.#call = call;
-    this.#outputPath =
-      plan.outputPath ??
-      makeDefaultOutputPath(context.now(), context.randomBytes);
+    this.#outputPath = plan.outputPath;
     this.#known = {
       generationCalls: 0,
       taskId: plan.fetchTaskId ?? null,
@@ -175,14 +179,12 @@ class Job {
   }
 
   async run(): Promise<AudioToolOutput> {
-    const { gate, journal } = this.#context;
-    const { signal } = this.#call;
     try {
       await this.#resolveOutput();
-      await journal.assertWritable();
-      return await gate.runExclusive(() => this.#takeTurn(), signal);
+      await this.#context.journal.assertWritable();
+      return await this.#waitForTurn();
     } catch (error) {
-      signal?.throwIfAborted();
+      this.#call.signal?.throwIfAborted();
       return buildFailureOutput({
         error,
         ...this.#known,
@@ -199,15 +201,48 @@ class Job {
     notify(() => this.#context.observe?.(event));
   }
 
+  /** Reports the message regularly until the returned function is called. */
+  #startHeartbeat(message: ProgressMessage): () => void {
+    const timer = setInterval(
+      () => this.#progress(message),
+      this.#context.heartbeatMs,
+    );
+    return () => clearInterval(timer);
+  }
+
   /** The target, as long as nothing is there and a file could be. */
   async #resolveOutput(): Promise<ResolvedOutputPath> {
-    const output = await this.#context.paths.resolveOutput(
+    const { now, paths, randomBytes } = this.#context;
+    this.#outputPath ??= makeDefaultOutputPath(now(), randomBytes);
+    const output = await paths.resolveOutput(
       this.#outputPath,
       this.#plan.workspaceRoot,
     );
     assertWavOutput(output);
     await assertParentIsUsable(output);
     return output;
+  }
+
+  /** Takes the job's turn as soon as the gate allows it. */
+  async #waitForTurn(): Promise<AudioToolOutput> {
+    const { gate } = this.#context;
+    const message = "Waiting for an earlier audio request";
+    let stopHeartbeat = (): void => undefined;
+    const pendingBefore = gate.pendingCount;
+    const turn = gate.runExclusive(() => {
+      stopHeartbeat();
+      return this.#takeTurn();
+    }, this.#call.signal);
+    // By now, the gate has either let the job in, queued it or refused it.
+    if (gate.pendingCount > pendingBefore) {
+      this.#progress(message);
+      stopHeartbeat = this.#startHeartbeat(message);
+    }
+    try {
+      return await turn;
+    } finally {
+      stopHeartbeat();
+    }
   }
 
   /** What only one job at a time may do. */
@@ -302,7 +337,7 @@ class Job {
       readonly lastMessagePath: string;
     },
   ): Promise<CodexExecResult> {
-    const { codex, codexTimeoutMs, heartbeatMs, journal } = this.#context;
+    const { codex, codexTimeoutMs, journal } = this.#context;
     const { prompt } = this.#plan;
     const { signal } = this.#call;
 
@@ -324,11 +359,12 @@ class Job {
     });
     this.#observe({ kind: "codex_start" });
     this.#progress("Starting Codex");
-    const heartbeat = setInterval(
-      () => this.#progress("Still waiting for Codex"),
-      heartbeatMs,
-    );
+    const stopHeartbeat = this.#startHeartbeat("Still waiting for Codex");
+    const beforeStart = this.#known;
     try {
+      signal?.throwIfAborted();
+      // Until its first event, there is no telling what Codex has done.
+      this.#known = { ...beforeStart, generationCalls: null };
       return await codex.exec({
         ...files,
         prompt,
@@ -336,8 +372,14 @@ class Job {
         onEvent,
         ...(signal === undefined ? {} : { signal }),
       });
+    } catch (error) {
+      // With an AppError, exec refuses to start Codex at all.
+      if (error instanceof AppError && this.#known.generationCalls === null) {
+        this.#known = beforeStart;
+      }
+      throw error;
     } finally {
-      clearInterval(heartbeat);
+      stopHeartbeat();
       this.#observe({ kind: "codex_exit" });
       await Promise.all(writes);
       // The last snapshot decides whether the sound can be fetched later on, so
@@ -348,20 +390,25 @@ class Job {
 
   /**
    * Returns a listener that updates what is known with each event and passes on
-   * every change of the snapshot.
+   * every change of the snapshot. It leaves out the events that no snapshot depends
+   * on: recounting all of them each time would take too long in an endless run.
    */
   #followEvents(
     onChange: (snapshot: GenerationSnapshot) => void,
   ): (event: CodexEvent) => void {
     const { expectedGeneration, fetchTaskId } = this.#plan;
-    const events: CodexEvent[] = [];
-    let last = snapshotGeneration(events, expectedGeneration);
+    const relevant: CodexEvent[] = [];
+    let last = snapshotGeneration(relevant, expectedGeneration);
     let requested = false;
     let finished = false;
 
     return (event) => {
-      events.push(event);
-      const snapshot = snapshotGeneration(events, expectedGeneration);
+      const soundCall = readSoundCall(event);
+      let snapshot = last;
+      if (soundCall !== undefined || isAgentActivity(event)) {
+        relevant.push(event);
+        snapshot = snapshotGeneration(relevant, expectedGeneration);
+      }
       const { generationCalls, taskId, recoverable } = snapshot;
       this.#known =
         fetchTaskId === undefined
@@ -373,7 +420,6 @@ class Job {
       }
       last = snapshot;
 
-      const soundCall = readSoundCall(event);
       if (soundCall?.kind !== "generate") return;
       if (!requested) this.#progress("Sound generation requested");
       requested = true;
@@ -429,6 +475,8 @@ class Job {
       ...(signal === undefined ? {} : { signal }),
     });
     this.#observe({ kind: "publish_done" });
+    // There is no paid result any more that the caller does not have.
+    this.#known = { generationCalls, taskId, recoverable: false };
     return { published, taskId, generationCalls };
   }
 }

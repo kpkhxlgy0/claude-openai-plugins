@@ -13,6 +13,7 @@ import type { RunJournal } from "../runs/journal.ts";
 export interface CodexGateway {
   locate(): Promise<CodexCommand>;
   inspect(command: CodexCommand): Promise<CodexInspection>;
+  /** Rejects with an AppError only if it did not start Codex. */
   exec(options: Omit<CodexExecOptions, "env">): Promise<CodexExecResult>;
 }
 
@@ -36,7 +37,7 @@ export interface ToolContext {
   readonly publish: AudioPublisher;
   readonly serverVersion: string;
   readonly codexTimeoutMs: number;
-  /** How often progress is reported while Codex runs. */
+  /** How often progress is reported while a call waits or Codex runs. */
   readonly heartbeatMs: number;
   readonly now: () => Date;
   readonly randomBytes: (size: number) => Buffer;

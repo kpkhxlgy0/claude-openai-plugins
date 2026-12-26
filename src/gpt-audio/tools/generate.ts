@@ -22,7 +22,6 @@ export async function generateAudio(
   const expected: ExpectedGeneration = { description, seconds, seed };
   return runJob(
     {
-      tool: "generate_audio",
       prompt: buildGenerationPrompt(expected),
       journalStart: {
         tool: "generate_audio",
