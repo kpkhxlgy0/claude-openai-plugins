@@ -129,14 +129,6 @@ interface Run {
   readonly lines: string[];
 }
 
-/** Outcomes after which the one task on record may not be what was asked for. */
-const UNFETCHABLE_OUTCOMES: ReadonlySet<RunOutcome> = new Set<RunOutcome>([
-  "GENERATION_COUNT_MISMATCH",
-  "REQUEST_MISMATCH",
-  "UNEXPECTED_AGENT_ACTIVITY",
-  "UNEXPECTED_SOUND_CALL",
-]);
-
 function parseRecord(line: string): RunRecord | undefined {
   let value: unknown;
   try {
@@ -199,6 +191,10 @@ function summarize(run: Run): RunSummary {
   };
 }
 
+/**
+ * Whether the audit found this task to be the one generation that was asked for.
+ * A published run passed the audit, whatever its end says about fetching it again.
+ */
 function isFetchable({ start, generation, end }: Run, taskId: string): boolean {
   return (
     start.tool === "generate_audio" &&
@@ -210,7 +206,7 @@ function isFetchable({ start, generation, end }: Run, taskId: string): boolean {
     (end === undefined ||
       ((end.task_id === null || end.task_id === taskId) &&
         end.generation_calls === 1 &&
-        !UNFETCHABLE_OUTCOMES.has(end.outcome)))
+        (end.outcome === "ok" || end.recoverable)))
   );
 }
 

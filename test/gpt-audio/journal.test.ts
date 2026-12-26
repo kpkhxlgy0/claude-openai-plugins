@@ -432,12 +432,16 @@ test("the last snapshot of a run replaces the earlier ones", async () => {
   });
 });
 
-test("a run whose task is still usable can be fetched whatever its outcome", async (t) => {
+test("a run that was published or ended recoverable can be fetched", async (t) => {
   const ends: Array<[string, RunEnd]> = [
     ["published", PUBLISHED],
     ["download failed", DOWNLOAD_FAILED],
     ["cancelled", { ...DOWNLOAD_FAILED, outcome: "cancelled" }],
     ["timeout", { ...DOWNLOAD_FAILED, outcome: "TIMEOUT" }],
+    [
+      "one correct generation next to an unrequested call",
+      { ...DOWNLOAD_FAILED, outcome: "UNEXPECTED_SOUND_CALL" },
+    ],
     ["end without a task id", { ...DOWNLOAD_FAILED, taskId: null }],
   ];
   for (const [name, end] of ends) {
@@ -486,22 +490,23 @@ test("a run that does not meet every condition cannot be fetched", async (t) => 
     "an end without a count": {
       end: { ...DOWNLOAD_FAILED, generationCalls: null },
     },
-    GENERATION_COUNT_MISMATCH: {
-      end: { ...DOWNLOAD_FAILED, outcome: "GENERATION_COUNT_MISMATCH" },
-    },
-    REQUEST_MISMATCH: {
-      end: { ...DOWNLOAD_FAILED, outcome: "REQUEST_MISMATCH" },
-    },
-    UNEXPECTED_AGENT_ACTIVITY: {
-      end: { ...DOWNLOAD_FAILED, outcome: "UNEXPECTED_AGENT_ACTIVITY" },
-    },
-    UNEXPECTED_SOUND_CALL: {
-      end: { ...DOWNLOAD_FAILED, outcome: "UNEXPECTED_SOUND_CALL" },
-    },
     "a fetch run": { start: { ...GENERATE, tool: "fetch_audio_result" } },
     "a start without seconds": { start: { tool: "generate_audio", seed: 42 } },
     "a start without a seed": { start: { tool: "generate_audio", seconds: 2.5 } },
   };
+  for (const outcome of [
+    "DOWNLOAD_FAILED",
+    "TIMEOUT",
+    "cancelled",
+    "GENERATION_COUNT_MISMATCH",
+    "REQUEST_MISMATCH",
+    "UNEXPECTED_AGENT_ACTIVITY",
+    "UNEXPECTED_SOUND_CALL",
+  ] as const) {
+    cases[`${outcome}, not recoverable`] = {
+      end: { ...DOWNLOAD_FAILED, outcome, recoverable: false },
+    };
+  }
   for (const [name, { start, snapshot, end }] of Object.entries(cases)) {
     await t.test(name, async () => {
       await withTempDirectory(async (directory) => {
