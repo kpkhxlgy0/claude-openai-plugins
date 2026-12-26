@@ -44,7 +44,17 @@ export interface AuditReport {
   readonly receipt: WavReceipt | null;
 }
 
-/** One Sound call: all events that carry the same item id, or one without any. */
+export interface GenerationCallView {
+  /** False when no arguments are expected, or none have been stated yet. */
+  readonly argumentsMatch: boolean;
+  /** Null while no event of the call has named one. */
+  readonly taskId: string | null;
+}
+
+/** All events that carry the same item id, or a single event without any. */
+type EventGroup = readonly SoundCallEvent[];
+
+/** What the events of one group say together. */
 interface SoundCall {
   readonly hasId: boolean;
   /**
@@ -56,13 +66,55 @@ interface SoundCall {
   readonly result: unknown;
 }
 
-/** In the order the calls first appeared. */
-type SoundCalls = Readonly<Record<SoundCallKind, readonly SoundCall[]>>;
+/** One entry per call; a group that stands for several calls is listed as often. */
+type ByKind<T> = Readonly<Record<SoundCallKind, readonly T[]>>;
+type SoundCalls = ByKind<SoundCall>;
 
 /** The first violation, or the receipt of a run without one. */
 type Verdict = ErrorCode | WavReceipt;
 
-function summarizeCall(events: readonly SoundCallEvent[]): SoundCall {
+/**
+ * How many calls a group stands for. An id belongs to one call only as long as
+ * that call starts once and ends once; anything more means the id was reused.
+ */
+function countCalls(events: EventGroup): number {
+  const inPhase = (phase: SoundCallEvent["phase"]): number =>
+    events.filter((event) => event.phase === phase).length;
+  return Math.max(1, inPhase("started"), inPhase("completed"));
+}
+
+/**
+ * The one place that decides which events form a call and how many calls there
+ * are. A call is listed at the event that revealed it, so a longer event list
+ * only ever appends entries.
+ */
+function groupSoundCalls(events: readonly CodexEvent[]): ByKind<EventGroup> {
+  const calls: Record<SoundCallKind, EventGroup[]> = {
+    generate: [],
+    get_result: [],
+    other: [],
+  };
+  const groups = new Map<string | symbol, SoundCallEvent[]>();
+  for (const event of events) {
+    const call = readSoundCall(event);
+    if (call === undefined) continue;
+    // Nothing ties events without an id together: each one is a call of its own.
+    const key = call.itemId === null ? Symbol("no id") : `${call.kind} ${call.itemId}`;
+    const group = groups.get(key);
+    if (group === undefined) {
+      const created = [call];
+      groups.set(key, created);
+      calls[call.kind].push(created);
+      continue;
+    }
+    const countBefore = countCalls(group);
+    group.push(call);
+    if (countCalls(group) > countBefore) calls[call.kind].push(group);
+  }
+  return calls;
+}
+
+function summarizeCall(events: EventGroup): SoundCall {
   const completed = events.filter((event) => event.phase === "completed").at(-1);
   return {
     hasId: events.every((event) => event.itemId !== null),
@@ -76,25 +128,11 @@ function summarizeCall(events: readonly SoundCallEvent[]): SoundCall {
 }
 
 function collectSoundCalls(events: readonly CodexEvent[]): SoundCalls {
-  const byItemId: Record<SoundCallKind, Map<string | symbol, SoundCallEvent[]>> = {
-    generate: new Map(),
-    get_result: new Map(),
-    other: new Map(),
-  };
-  for (const event of events) {
-    const call = readSoundCall(event);
-    if (call === undefined) continue;
-    const calls = byItemId[call.kind];
-    // Nothing ties events without an id together: each one is a call of its own.
-    const key = call.itemId ?? Symbol("no id");
-    const seen = calls.get(key);
-    if (seen === undefined) calls.set(key, [call]);
-    else seen.push(call);
-  }
+  const groups = groupSoundCalls(events);
   return {
-    generate: [...byItemId.generate.values()].map(summarizeCall),
-    get_result: [...byItemId.get_result.values()].map(summarizeCall),
-    other: [...byItemId.other.values()].map(summarizeCall),
+    generate: groups.generate.map(summarizeCall),
+    get_result: groups.get_result.map(summarizeCall),
+    other: groups.other.map(summarizeCall),
   };
 }
 
@@ -137,6 +175,37 @@ export function generationArgumentsMatch(
     seconds === expected.seconds &&
     seed === expected.seed
   );
+}
+
+function asksForGeneration(call: SoundCall, expected: ExpectedGeneration): boolean {
+  return argumentsSatisfy(call, (args) => generationArgumentsMatch(args, expected));
+}
+
+/** The first one named, so that a known task id never changes again. */
+function readFirstTaskId(events: EventGroup): string | null {
+  for (const event of events) {
+    const taskId = readTaskId(event.result);
+    if (taskId !== null) return taskId;
+  }
+  return null;
+}
+
+/**
+ * The generation calls in `events`, grouped and counted by the rules of both
+ * audits. Made for a run in progress: with more events, entries are only
+ * appended and a known task id stays. `argumentsMatch` judges the arguments
+ * stated so far, so it turns false when a later event contradicts them, and
+ * turns true only for a call whose earlier events stated none.
+ */
+export function listGenerationCalls(
+  events: readonly CodexEvent[],
+  expected?: ExpectedGeneration,
+): readonly GenerationCallView[] {
+  return groupSoundCalls(events).generate.map((group) => ({
+    argumentsMatch:
+      expected !== undefined && asksForGeneration(summarizeCall(group), expected),
+    taskId: readFirstTaskId(group),
+  }));
 }
 
 function readWavLinks(result: unknown): ReadonlyArray<Readonly<Record<string, unknown>>> {
@@ -207,8 +276,7 @@ export function auditGeneration(
   const generation = calls.generate.length === 1 ? calls.generate[0] : undefined;
   const taskId = readTaskId(generation?.result);
   const argumentsMatch =
-    generation !== undefined &&
-    argumentsSatisfy(generation, (args) => generationArgumentsMatch(args, expected));
+    generation !== undefined && asksForGeneration(generation, expected);
   const callWithoutId = hasCallWithoutId(calls);
 
   const judge = (): Verdict => {

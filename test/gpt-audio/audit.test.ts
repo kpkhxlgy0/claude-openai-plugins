@@ -4,9 +4,11 @@ import {
   auditFetch,
   auditGeneration,
   generationArgumentsMatch,
+  listGenerationCalls,
   type AuditReport,
   type CodexExit,
   type ExpectedGeneration,
+  type GenerationCallView,
 } from "../../src/gpt-audio/codex/audit.ts";
 import { parseEventLine, type CodexEvent } from "../../src/gpt-audio/codex/events.ts";
 import type { ErrorCode } from "../../src/gpt-audio/errors.ts";
@@ -82,12 +84,37 @@ function parseAll(lines: readonly string[]): CodexEvent[] {
   });
 }
 
+/**
+ * Holds for every stream: the list is as long as the reported count, and while
+ * the events arrive it only grows and never changes a task id it has given.
+ */
+function assertListAgrees(events: readonly CodexEvent[], report: AuditReport): void {
+  let earlier: readonly GenerationCallView[] = [];
+  for (let end = 0; end <= events.length; end += 1) {
+    const calls = listGenerationCalls(events.slice(0, end), EXPECTED);
+    assert.ok(calls.length >= earlier.length, "the list of calls shrank");
+    for (const [index, { taskId }] of earlier.entries()) {
+      if (taskId !== null) assert.equal(calls[index]?.taskId, taskId, "task id changed");
+    }
+    earlier = calls;
+  }
+  assert.equal(earlier.length, report.generationCalls ?? 0, "length of the list");
+}
+
 function auditRun(
   lines: readonly string[],
   exit: CodexExit = EXIT_OK,
   expected: ExpectedGeneration = EXPECTED,
 ): AuditReport {
-  return auditGeneration({ events: parseAll(lines), exit, damagedLines: 0 }, expected);
+  const events = parseAll(lines);
+  const report = auditGeneration({ events, exit, damagedLines: 0 }, expected);
+  assertListAgrees(events, report);
+  if (report.recoverable) {
+    assert.deepEqual(listGenerationCalls(events, expected), [
+      { argumentsMatch: true, taskId: report.taskId },
+    ]);
+  }
+  return report;
 }
 
 function auditFetchRun(
@@ -95,7 +122,10 @@ function auditFetchRun(
   exit: CodexExit = EXIT_OK,
   taskId = FIXTURE_TASK_ID,
 ): AuditReport {
-  return auditFetch({ events: parseAll(lines), exit, damagedLines: 0 }, taskId);
+  const events = parseAll(lines);
+  const report = auditFetch({ events, exit, damagedLines: 0 }, taskId);
+  assertListAgrees(events, report);
+  return report;
 }
 
 function assertFailed(
@@ -252,6 +282,64 @@ test("auditGeneration counts a call under an event type it does not know", () =>
   const [same = ""] = generation();
   const sameCall = same.replace('"item.started"', '"item.failed"');
   assert.equal(auditRun(envelope([...generation(), sameCall])).generationCalls, 1);
+});
+
+test("both audits count a reused item id once for each use", () => {
+  const [started = "", completed = ""] = generation();
+  const [startedAgain = "", completedAgain = ""] = generation({ taskId: OTHER_TASK_ID });
+  const reused: Array<[string, string[], number]> = [
+    ["two whole calls", [started, completed, startedAgain, completedAgain], 2],
+    ["two overlapping calls", [started, startedAgain, completed, completedAgain], 2],
+    ["two starts, one end", [started, startedAgain, completed], 2],
+    ["one start, two ends", [started, completed, completedAgain], 2],
+    ["three ends", [completed, completedAgain, completed], 3],
+  ];
+  for (const [label, lines, generationCalls] of reused) {
+    const report = auditRun(envelope(lines));
+    assertFailed(report, "GENERATION_COUNT_MISMATCH", generationCalls, label);
+    assert.equal(report.recoverable, false, label);
+    assert.equal(report.taskId, null, label);
+
+    const fetched = auditFetchRun([...loadFixtureLines("fetch"), ...lines]);
+    assertFailed(fetched, "GENERATION_COUNT_MISMATCH", generationCalls, label);
+  }
+});
+
+test("an item id shared with another sound tool does not hide a generation", () => {
+  const id = "item_9";
+  const [, generated = ""] = generation({ id });
+  for (const [label, lines] of [
+    ["result call", resultCall({ id })],
+    ["other tool", call(EXTEND, { id })],
+  ] as const) {
+    const [started = ""] = lines;
+    const report = auditRun(envelope([...generation(), started, generated]));
+    assertFailed(report, "GENERATION_COUNT_MISMATCH", 2, label);
+    const fetched = auditFetchRun(envelope([started, generated]));
+    assertFailed(fetched, "GENERATION_COUNT_MISMATCH", 1, label);
+  }
+});
+
+test("any number of other events leaves a call counted once", () => {
+  const lines = loadFixtureLines("generate");
+  const start = lines.findIndex((line) => line.includes(GENERATE));
+  const updated = (lines[start] ?? "").replace('"item.started"', '"item.updated"');
+  const report = auditRun([
+    ...lines.slice(0, start + 1),
+    updated,
+    updated,
+    ...lines.slice(start + 1),
+  ]);
+  assert.equal(report.failure, null);
+  assert.equal(report.generationCalls, 1);
+  assert.equal(report.recoverable, true);
+});
+
+test("a reused item id of a result call for the task is allowed", () => {
+  const twice = [...resultCall({ wav: null }), ...resultCall({ wav: wavAt("a.wav", 7) })];
+  assert.equal(auditFetchRun(envelope(twice)).receipt?.sizeBytes, 7);
+  const lines = [...generation({ wav: null }), ...twice];
+  assert.equal(auditRun(envelope(lines)).receipt?.sizeBytes, 7);
 });
 
 test("a generation call without an id never passes auditGeneration", () => {
@@ -805,4 +893,83 @@ test("auditFetch reports the first violation in the fixed order", () => {
     );
   }
   assertFailed(auditFetchRun(envelope(extend)), "UNEXPECTED_SOUND_CALL", 0);
+});
+
+test("listGenerationCalls follows the recorded run as its events arrive", () => {
+  const events = parseAll(loadFixtureLines("generate"));
+  const first = events.findIndex(({ item }) => item?.["tool"] === GENERATE);
+  assert.equal(first, 15);
+  for (let end = 0; end <= events.length; end += 1) {
+    const taskId: string | null = end > first + 1 ? FIXTURE_TASK_ID : null;
+    assert.deepEqual(
+      listGenerationCalls(events.slice(0, end), EXPECTED),
+      end > first ? [{ argumentsMatch: true, taskId }] : [],
+      `after ${end} events`,
+    );
+  }
+});
+
+test("listGenerationCalls lists generation calls only", () => {
+  assert.deepEqual(listGenerationCalls([], EXPECTED), []);
+  assert.deepEqual(
+    listGenerationCalls(parseAll(loadFixtureLines("fetch")), EXPECTED),
+    [],
+  );
+  const others = [...call(EXTEND, { id: "item_3" }), ...resultCall()];
+  assert.equal(listGenerationCalls(parseAll(others), EXPECTED).length, 0);
+});
+
+test("listGenerationCalls keeps the calls in the order they appeared", () => {
+  const second = generation({
+    id: "item_2",
+    taskId: OTHER_TASK_ID,
+    arguments: { ...ARGUMENTS, seconds: 2 },
+  });
+  const events = parseAll(envelope([...generation(), ...second]));
+  assert.deepEqual(listGenerationCalls(events, EXPECTED), [
+    { argumentsMatch: true, taskId: FIXTURE_TASK_ID },
+    { argumentsMatch: false, taskId: OTHER_TASK_ID },
+  ]);
+});
+
+test("listGenerationCalls matches no arguments when none are expected", () => {
+  const events = parseAll(loadFixtureLines("generate"));
+  assert.deepEqual(listGenerationCalls(events), [
+    { argumentsMatch: false, taskId: FIXTURE_TASK_ID },
+  ]);
+});
+
+test("listGenerationCalls appends a reused id after the calls before it", () => {
+  const lines = [
+    ...generation(),
+    ...generation({ id: "item_2", taskId: OTHER_TASK_ID }),
+    ...generation({ taskId: `audiogen_${"2".repeat(32)}` }),
+  ];
+  assert.deepEqual(
+    listGenerationCalls(parseAll(lines), EXPECTED).map(({ taskId }) => taskId),
+    [FIXTURE_TASK_ID, OTHER_TASK_ID, FIXTURE_TASK_ID],
+  );
+});
+
+test("listGenerationCalls gives every generation event without an id an entry", () => {
+  const lines = generation().map((line) => without(line, "id"));
+  assert.deepEqual(listGenerationCalls(parseAll(lines), EXPECTED), [
+    { argumentsMatch: true, taskId: null },
+    { argumentsMatch: true, taskId: FIXTURE_TASK_ID },
+  ]);
+});
+
+test("listGenerationCalls judges the arguments stated so far", () => {
+  const verdicts = (lines: readonly string[]): Array<boolean | undefined> =>
+    lines.map((_line, index) => {
+      const events = parseAll(lines.slice(0, index + 1));
+      return listGenerationCalls(events, EXPECTED)[0]?.argumentsMatch;
+    });
+  const [started = "", completed = ""] = generation();
+  const [, changed = ""] = generation({ arguments: { ...ARGUMENTS, seed: 1 } });
+  assert.deepEqual(verdicts([started, completed]), [true, true]);
+  assert.deepEqual(verdicts([started, changed]), [true, false]);
+  assert.deepEqual(verdicts([changed, started]), [false, false]);
+  // Nothing stated yet is not a match, and a later event may still state them.
+  assert.deepEqual(verdicts([without(started, "arguments"), completed]), [false, true]);
 });
