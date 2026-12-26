@@ -36,10 +36,10 @@ test("package scripts and engines match the scaffold contract", async () => {
   assert.equal(pkg.engines.node, ">=20");
   assert.deepEqual(pkg.scripts, {
     typecheck: "tsc --noEmit",
-    test: "tsx --test test/*.test.ts test/dist/*.test.ts",
+    test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts",
     build: "node scripts/build.mjs",
-    "test:dist": "tsx --test test/dist/*.test.ts",
-    "test:host": "tsx --test test/host/*.smoke.ts",
+    "test:dist": "tsx --test test/gpt-image/dist/*.test.ts",
+    "test:host": "tsx --test test/gpt-image/host/*.smoke.ts",
     validate: "node scripts/validate-package.mjs",
   });
 });
@@ -71,7 +71,7 @@ test("release version is synchronized across source and package metadata", async
     json("package-lock.json"),
     json(".claude-plugin/plugin.json"),
     json(".claude-plugin/marketplace.json"),
-    readFile("src/index.ts", "utf8"),
+    readFile("src/gpt-image/index.ts", "utf8"),
   ]);
 
   assert.equal(pkg.version, "0.3.0");
@@ -83,7 +83,7 @@ test("release version is synchronized across source and package metadata", async
 });
 
 test("production entry point delegates process tool-context wiring", async () => {
-  const entrypoint = await readFile("src/index.ts", "utf8");
+  const entrypoint = await readFile("src/gpt-image/index.ts", "utf8");
 
   assert.match(
     entrypoint,
@@ -111,7 +111,7 @@ test("required scaffold files exist", async () => {
     "scripts/git-index.mjs",
     "scripts/git-index.d.mts",
     "scripts/validate-package.mjs",
-    "src/index.ts",
+    "src/gpt-image/index.ts",
     "dist/server.mjs",
   ]) {
     await access(path);

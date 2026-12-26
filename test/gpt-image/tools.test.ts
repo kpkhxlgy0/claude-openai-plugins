@@ -11,47 +11,47 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { RuntimeConfig } from "../src/config/environment.ts";
-import { Semaphore } from "../src/concurrency.ts";
-import { AppError } from "../src/errors.ts";
+import type { RuntimeConfig } from "../../src/gpt-image/config/environment.ts";
+import { Semaphore } from "../../src/gpt-image/concurrency.ts";
+import { AppError } from "../../src/gpt-image/errors.ts";
 import {
   snapshotInputs,
   type InputSnapshot,
   type InputSnapshotSet,
   type InputSnapshotter,
-} from "../src/files/input-snapshot.ts";
+} from "../../src/gpt-image/files/input-snapshot.ts";
 import {
   publishOutput,
   type OutputPublisher,
   type PublishedImage,
   type PublicationWarning,
-} from "../src/files/atomic-output.ts";
-import { makeDefaultOutputPath } from "../src/files/default-output.ts";
-import { WorkspacePaths } from "../src/files/workspace-paths.ts";
-import { WorkspaceRootRegistry } from "../src/files/workspace-roots.ts";
-import type { ImageInfo } from "../src/images/types.ts";
+} from "../../src/gpt-image/files/atomic-output.ts";
+import { makeDefaultOutputPath } from "../../src/gpt-image/files/default-output.ts";
+import { WorkspacePaths } from "../../src/gpt-image/files/workspace-paths.ts";
+import { WorkspaceRootRegistry } from "../../src/gpt-image/files/workspace-roots.ts";
+import type { ImageInfo } from "../../src/gpt-image/images/types.ts";
 import type {
   ImageProvider,
   ProviderEditRequest,
   ProviderGenerateRequest,
   ProviderImage,
   ProviderImageUsage,
-} from "../src/openai/types.ts";
+} from "../../src/gpt-image/openai/types.ts";
 import {
   editImageSchema,
   generateImageSchema,
   type EditImageInput,
   type GenerateImageInput,
-} from "../src/schemas.ts";
-import { editImage } from "../src/tools/edit-image.ts";
-import { generateImage } from "../src/tools/generate-image.ts";
-import { toMcpError, toMcpSuccess } from "../src/tools/result.ts";
-import { getStatus } from "../src/tools/status.ts";
+} from "../../src/gpt-image/schemas.ts";
+import { editImage } from "../../src/gpt-image/tools/edit-image.ts";
+import { generateImage } from "../../src/gpt-image/tools/generate-image.ts";
+import { toMcpError, toMcpSuccess } from "../../src/gpt-image/tools/result.ts";
+import { getStatus } from "../../src/gpt-image/tools/status.ts";
 import type {
   ImageToolOutput,
   ToolContext,
   ToolOperations,
-} from "../src/tools/types.ts";
+} from "../../src/gpt-image/tools/types.ts";
 import {
   makeBaselineJpeg,
   makeGif,

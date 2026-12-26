@@ -36,8 +36,8 @@ const REQUIRED_FILES = [
   "scripts/git-index.mjs",
   "skills/gpt-image/SKILL.md",
   "skills/gpt-image-result-handling/SKILL.md",
-  "test/dist/installed-plugin.test.ts",
-  "test/host/claude-host.smoke.ts",
+  "test/gpt-image/dist/installed-plugin.test.ts",
+  "test/gpt-image/host/claude-host.smoke.ts",
 ];
 
 const TRACKED_DISTRIBUTION_FILES = [
@@ -91,10 +91,10 @@ const EXPECTED_DEV_DEPENDENCIES = {
 
 const REQUIRED_SCRIPTS = {
   typecheck: "tsc --noEmit",
-  test: "tsx --test test/*.test.ts test/dist/*.test.ts",
+  test: "tsx --test test/shared/*.test.ts test/gpt-image/*.test.ts test/gpt-image/dist/*.test.ts",
   build: "node scripts/build.mjs",
-  "test:dist": "tsx --test test/dist/*.test.ts",
-  "test:host": "tsx --test test/host/*.smoke.ts",
+  "test:dist": "tsx --test test/gpt-image/dist/*.test.ts",
+  "test:host": "tsx --test test/gpt-image/host/*.smoke.ts",
   validate: "node scripts/validate-package.mjs",
 };
 
@@ -539,12 +539,12 @@ if (distContents !== undefined) {
             absWorkingDir: indexedSourceRoot,
             stdin: {
               contents: [
-                'import "./src/index.ts";',
-                'export { inspectImage } from "./src/images/inspect-image.ts";',
+                'import "./src/gpt-image/index.ts";',
+                'export { inspectImage } from "./src/gpt-image/images/inspect-image.ts";',
               ].join("\n"),
               loader: "ts",
               resolveDir: indexedSourceRoot,
-              sourcefile: "src/bundle-entry.ts",
+              sourcefile: "src/gpt-image/bundle-entry.ts",
             },
             outfile: path.join(indexedSourceRoot, "dist", "server.mjs"),
             platform: "node",

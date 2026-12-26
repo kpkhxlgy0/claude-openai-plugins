@@ -3,16 +3,16 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { AppError } from "../src/errors.ts";
-import { WorkspacePaths } from "../src/files/workspace-paths.ts";
+import { AppError } from "../../src/gpt-image/errors.ts";
+import { WorkspacePaths } from "../../src/gpt-image/files/workspace-paths.ts";
 import {
   createCanonicalPathOps,
   deduplicateCanonicalRoots,
   selectApprovedWorkspaceRoot,
   type WorkspaceRoot,
   WorkspaceRootRegistry,
-} from "../src/files/workspace-roots.ts";
-import { assertPortableRelativePath } from "../src/files/windows-paths.ts";
+} from "../../src/gpt-image/files/workspace-roots.ts";
+import { assertPortableRelativePath } from "../../src/gpt-image/files/windows-paths.ts";
 
 async function withTempRoots(
   count: number,

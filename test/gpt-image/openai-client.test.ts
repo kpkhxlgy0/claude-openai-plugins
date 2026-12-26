@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { Images } from "openai/resources/images";
-import { toErrorResult, AppError, type ErrorCode } from "../src/errors.ts";
-import { MAX_INPUT_BYTES } from "../src/files/input-snapshot.ts";
+import { toErrorResult, AppError, type ErrorCode } from "../../src/gpt-image/errors.ts";
+import { MAX_INPUT_BYTES } from "../../src/gpt-image/files/input-snapshot.ts";
 import {
   OpenAIImageClient,
   type OpenAIImageAPIPromise,
@@ -18,13 +18,13 @@ import {
   type OpenAIImageRequestOptions,
   type OpenAIImageSDK,
   type OpenAIImagesResponse,
-} from "../src/openai/openai-image-client.ts";
+} from "../../src/gpt-image/openai/openai-image-client.ts";
 import type {
   ProviderEditRequest,
   ProviderGenerateRequest,
   ProviderInputSnapshot,
-} from "../src/openai/types.ts";
-import { editImageSchema, generateImageSchema } from "../src/schemas.ts";
+} from "../../src/gpt-image/openai/types.ts";
+import { editImageSchema, generateImageSchema } from "../../src/gpt-image/schemas.ts";
 
 interface FakeSDKState {
   readonly generateBodies: OpenAIImageGenerateBody[];

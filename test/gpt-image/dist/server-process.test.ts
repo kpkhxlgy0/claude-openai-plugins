@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const projectRoot = fileURLToPath(new URL("../..", import.meta.url));
+const projectRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
 function sanitizedEnvironment(workspaceRoot: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {

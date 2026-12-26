@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detectOutputImageFormat } from "../src/images/detect-format.ts";
-import { PNG_SIGNATURE } from "../src/images/png.ts";
-import type { OutputImageFormat } from "../src/images/types.ts";
+import { detectOutputImageFormat } from "../../src/gpt-image/images/detect-format.ts";
+import { PNG_SIGNATURE } from "../../src/gpt-image/images/png.ts";
+import type { OutputImageFormat } from "../../src/gpt-image/images/types.ts";
 import {
   makeBaselineJpeg,
   makeGif,

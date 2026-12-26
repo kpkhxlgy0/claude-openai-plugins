@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AppError } from "../src/errors.ts";
+import { AppError } from "../../src/gpt-image/errors.ts";
 import {
   DEFAULT_IMAGE_MODEL,
   DEFAULT_IMAGE_QUALITY,
@@ -11,14 +11,14 @@ import {
   IMAGE_QUALITIES,
   MARKUP_MODELS,
   TRANSPARENT_BACKGROUND_MODELS,
-} from "../src/openai/types.ts";
+} from "../../src/gpt-image/openai/types.ts";
 import {
   editImageSchema,
   generateImageSchema,
   parseAnimationFrameSize,
   parseImageSize,
   statusSchema,
-} from "../src/schemas.ts";
+} from "../../src/gpt-image/schemas.ts";
 
 function assertThrowsValidation(fn: () => unknown): void {
   assert.throws(fn, (error: unknown) => error instanceof Error);

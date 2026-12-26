@@ -23073,7 +23073,7 @@ var StdioServerTransport = class {
   }
 };
 
-// src/errors.ts
+// src/gpt-image/errors.ts
 var AppError = class extends Error {
   constructor(code, message, options) {
     super(`${code}: ${message}`, options);
@@ -23097,7 +23097,7 @@ function toErrorResult(error51) {
   };
 }
 
-// src/config/base-url.ts
+// src/gpt-image/config/base-url.ts
 var DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 function hasControlCharacters(value) {
   for (let index = 0; index < value.length; index += 1) {
@@ -23165,7 +23165,7 @@ function validateOpenAIBaseUrl(value) {
   return `${parsed.protocol}//${parsed.hostname}${port}${pathname}`;
 }
 
-// src/config/environment.ts
+// src/gpt-image/config/environment.ts
 function readOptionalPath(env, name) {
   const value = env[name];
   if (typeof value !== "string") {
@@ -23201,7 +23201,7 @@ function loadEnvironment(env) {
   return config2;
 }
 
-// src/files/workspace-roots.ts
+// src/gpt-image/files/workspace-roots.ts
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 function isWindows() {
@@ -23366,7 +23366,7 @@ var WorkspaceRootRegistry = class {
   }
 };
 
-// src/openai/map-error.ts
+// src/gpt-image/openai/map-error.ts
 var MAX_SAFE_REQUEST_ID_LENGTH = 128;
 var SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 var MODERATION_CODE = /content[_-]?policy|content[_-]?filter|moderation|safety/i;
@@ -23445,7 +23445,7 @@ function mapOpenAIError(error51) {
   return new AppError(code, errorMessage(code, requestId, status));
 }
 
-// src/logger.ts
+// src/gpt-image/logger.ts
 var EVENTS = /* @__PURE__ */ new Set([
   "server_start",
   "server_ready",
@@ -23518,7 +23518,7 @@ function createSafeLogger(write = writeStderr) {
   });
 }
 
-// src/openai/openai-image-client.ts
+// src/gpt-image/openai/openai-image-client.ts
 import { open as open2 } from "node:fs/promises";
 
 // node_modules/openai/internal/tslib.mjs
@@ -34468,7 +34468,7 @@ function isUndiciDispatcherVersionMismatchError(error51) {
   return false;
 }
 
-// src/files/input-snapshot.ts
+// src/gpt-image/files/input-snapshot.ts
 import {
   mkdir,
   mkdtemp,
@@ -34482,7 +34482,7 @@ import { tmpdir } from "node:os";
 import { setTimeout as scheduleTimeout } from "node:timers";
 import path3 from "node:path";
 
-// src/images/types.ts
+// src/gpt-image/images/types.ts
 var MAX_IMAGE_BYTES = 64 * 1024 * 1024;
 var MAX_SVG_BYTES = 16 * 1024 * 1024;
 var MAX_GIF_FRAMES = 256;
@@ -34501,7 +34501,7 @@ function assertImageDimensions(width, height, fail) {
   }
 }
 
-// src/images/jpeg.ts
+// src/gpt-image/images/jpeg.ts
 var MAX_SEGMENTS = 4096;
 var MAX_SCANS = 1024;
 var MAX_METADATA_BYTES = 16 * 1024 * 1024;
@@ -34751,7 +34751,7 @@ function inspectJpeg(buffer) {
   invalidJpeg("missing End of Image marker");
 }
 
-// src/images/png.ts
+// src/gpt-image/images/png.ts
 import { inflateSync } from "node:zlib";
 var PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 var MAX_CHUNKS = 4096;
@@ -35013,7 +35013,7 @@ function inspectPng(buffer) {
   invalidPng("missing IEND");
 }
 
-// src/images/webp.ts
+// src/gpt-image/images/webp.ts
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 
@@ -36415,7 +36415,7 @@ async function decode3(buffer) {
   return result;
 }
 
-// src/images/webp.ts
+// src/gpt-image/images/webp.ts
 var MAX_CHUNKS2 = 1024;
 var MAX_METADATA_BYTES2 = 16 * 1024 * 1024;
 var require2 = createRequire(import.meta.url);
@@ -36649,7 +36649,7 @@ async function inspectWebP(buffer) {
   };
 }
 
-// src/images/inspect-image.ts
+// src/gpt-image/images/inspect-image.ts
 function invalidImage(message) {
   throw new AppError("INPUT_FILE_INVALID", message);
 }
@@ -36684,7 +36684,7 @@ async function inspectImage(bytes, expectedFormat) {
   }
 }
 
-// src/files/input-snapshot.ts
+// src/gpt-image/files/input-snapshot.ts
 var MAX_INPUT_BYTES = 50 * 1024 * 1024;
 var MAX_AGGREGATE_INPUT_BYTES = 200 * 1024 * 1024;
 var COPY_BUFFER_BYTES = 64 * 1024;
@@ -37004,7 +37004,7 @@ function createInputSnapshotter(overrides = {}) {
 }
 var snapshotInputs = createInputSnapshotter();
 
-// src/openai/openai-image-client.ts
+// src/gpt-image/openai/openai-image-client.ts
 var CONTROL_OR_SEPARATOR = /[\x00-\x1f\x7f/\\]/;
 var MAX_MASK_BYTES = 4 * 1024 * 1024;
 function noOp(_message, ..._rest) {
@@ -37335,7 +37335,7 @@ var OpenAIImageClient = class {
   }
 };
 
-// src/concurrency.ts
+// src/gpt-image/concurrency.ts
 var PAID_CALL_MAX_PENDING = 8;
 var Semaphore = class {
   #available;
@@ -37452,7 +37452,7 @@ var Semaphore = class {
 };
 var processPaidCallGate = new Semaphore(1, PAID_CALL_MAX_PENDING);
 
-// src/process-context.ts
+// src/gpt-image/process-context.ts
 function createProcessToolContext(options) {
   return {
     config: options.config,
@@ -37463,7 +37463,7 @@ function createProcessToolContext(options) {
   };
 }
 
-// src/server.ts
+// src/gpt-image/server.ts
 import { fileURLToPath } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -45399,7 +45399,7 @@ var EMPTY_COMPLETION_RESULT = {
   }
 };
 
-// src/openai/types.ts
+// src/gpt-image/openai/types.ts
 var IMAGE_MODELS = [
   "gpt-image-2",
   "gpt-image-2.5-sunburst",
@@ -45455,7 +45455,7 @@ var EDIT_OUTPUT_FORMATS = [
   "gif"
 ];
 
-// src/schemas.ts
+// src/gpt-image/schemas.ts
 var PROMPT_MAX = 32e3;
 var MIN_PIXELS = 655360;
 var MAX_PIXELS = 8294400;
@@ -45726,11 +45726,11 @@ var editImageSchema = external_exports.preprocess(injectGifSizeDefault, editObje
   return normalizeCompression(value);
 });
 
-// src/tools/types.ts
+// src/gpt-image/tools/types.ts
 import path7 from "node:path";
 import { setTimeout as scheduleTimeout3 } from "node:timers";
 
-// src/files/atomic-output.ts
+// src/gpt-image/files/atomic-output.ts
 import { randomBytes } from "node:crypto";
 import {
   link,
@@ -45745,7 +45745,7 @@ import { setTimeout as scheduleTimeout2 } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import path4 from "node:path";
 
-// src/images/detect-format.ts
+// src/gpt-image/images/detect-format.ts
 var JPEG_SIGNATURE = [255, 216, 255];
 var GIF_SIGNATURES = ["GIF87a", "GIF89a"];
 var WEBP_HEADER_BYTES = 12;
@@ -45850,7 +45850,7 @@ function detectOutputImageFormat(bytes) {
   return void 0;
 }
 
-// src/images/gif.ts
+// src/gpt-image/images/gif.ts
 var HEADER_BYTES = 6;
 var LOGICAL_SCREEN_END = HEADER_BYTES + 7;
 var IMAGE_DESCRIPTOR_BYTES = 10;
@@ -45976,7 +45976,7 @@ function inspectGif(bytes) {
   invalidGif("missing trailer");
 }
 
-// src/images/svg.ts
+// src/gpt-image/images/svg.ts
 var SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 var XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
 var DEFAULT_WIDTH = 300;
@@ -46572,7 +46572,7 @@ function inspectSvg(bytes) {
   };
 }
 
-// src/images/inspect-output.ts
+// src/gpt-image/images/inspect-output.ts
 async function inspectOutputImage(bytes, format) {
   switch (format) {
     case "png":
@@ -46591,7 +46591,7 @@ async function inspectOutputImage(bytes, format) {
   }
 }
 
-// src/images/strict-base64.ts
+// src/gpt-image/images/strict-base64.ts
 var BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 var BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function invalidBase64(message) {
@@ -46631,7 +46631,7 @@ function decodeStrictBase64(value, maxBytes) {
   return decoded;
 }
 
-// src/files/atomic-output.ts
+// src/gpt-image/files/atomic-output.ts
 var TEMP_NAME_ATTEMPTS = 16;
 var TEMP_REMOVE_ATTEMPTS = 3;
 var TEMP_REMOVE_RETRY_DELAY_MS = 25;
@@ -46944,7 +46944,7 @@ function createOutputPublisher(overrides = {}) {
 }
 var publishOutput = createOutputPublisher();
 
-// src/files/default-output.ts
+// src/gpt-image/files/default-output.ts
 import { randomBytes as secureRandomBytes } from "node:crypto";
 import path5 from "node:path";
 var DEFAULT_OUTPUT_DIRECTORY = ".claude/generated-images/gpt-image";
@@ -46962,11 +46962,11 @@ function makeDefaultOutputPath(format, now = /* @__PURE__ */ new Date(), randomB
   return path5.posix.join(DEFAULT_OUTPUT_DIRECTORY, filename);
 }
 
-// src/files/workspace-paths.ts
+// src/gpt-image/files/workspace-paths.ts
 import { lstat as lstat2, realpath as realpath4 } from "node:fs/promises";
 import path6 from "node:path";
 
-// src/files/windows-paths.ts
+// src/gpt-image/files/windows-paths.ts
 var WINDOWS_RESERVED_NAMES = /* @__PURE__ */ new Set([
   "CON",
   "PRN",
@@ -47047,7 +47047,7 @@ function toPosixRelative(value) {
   return value.replaceAll("\\", "/");
 }
 
-// src/files/workspace-paths.ts
+// src/gpt-image/files/workspace-paths.ts
 function isWindows2() {
   return process.platform === "win32";
 }
@@ -47301,7 +47301,7 @@ var WorkspacePaths = class {
   }
 };
 
-// src/tools/types.ts
+// src/gpt-image/tools/types.ts
 var DEFAULT_RELATIVE_OUTPUT_DIRECTORY = ".claude/generated-images/gpt-image";
 var INLINE_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
 function deferCleanup(task) {
@@ -47345,7 +47345,7 @@ function assertOutputFormat(output, format) {
   }
 }
 
-// src/tools/result.ts
+// src/gpt-image/tools/result.ts
 function isUnsafeResultTextCharacter(character) {
   const codePoint = character.codePointAt(0);
   return codePoint <= 31 || codePoint >= 127 && codePoint <= 159 || codePoint === 1564 || codePoint === 8206 || codePoint === 8207 || codePoint === 8232 || codePoint === 8233 || codePoint >= 8234 && codePoint <= 8238 || codePoint >= 8294 && codePoint <= 8297;
@@ -47554,7 +47554,7 @@ function toMcpError(error51) {
   };
 }
 
-// src/tools/edit-image.ts
+// src/gpt-image/tools/edit-image.ts
 function assertImageCount(input) {
   if (input.image_paths.length < 1 || input.image_paths.length > 8) {
     throw new AppError(
@@ -47771,7 +47771,7 @@ async function editImage(input, context, signal) {
   }, signal);
 }
 
-// src/tools/generate-image.ts
+// src/gpt-image/tools/generate-image.ts
 async function generateImage(input, context, signal) {
   const provider = requireImageProvider(context);
   const operations = getToolOperations(context);
@@ -47820,7 +47820,7 @@ async function generateImage(input, context, signal) {
   }, signal);
 }
 
-// src/tools/status.ts
+// src/gpt-image/tools/status.ts
 function getStatus(context) {
   return {
     model: DEFAULT_IMAGE_MODEL,
@@ -47833,7 +47833,7 @@ function getStatus(context) {
   };
 }
 
-// src/server.ts
+// src/gpt-image/server.ts
 var ROOTS_REQUEST_TIMEOUT_MS = 2e3;
 var rawCallToolRequestSchema = external_exports.object({
   method: external_exports.literal("tools/call"),
@@ -48185,7 +48185,7 @@ function createImageServer(dependencies) {
   return server;
 }
 
-// src/index.ts
+// src/gpt-image/index.ts
 var SERVER_VERSION = "0.3.0";
 var logger = createSafeLogger();
 async function main() {

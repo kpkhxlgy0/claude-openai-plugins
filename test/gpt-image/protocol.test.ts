@@ -18,23 +18,23 @@ import {
   PAID_CALL_MAX_PENDING,
   processPaidCallGate,
   Semaphore,
-} from "../src/concurrency.ts";
-import type { OutputPublisher } from "../src/files/atomic-output.ts";
-import type { InputSnapshotter } from "../src/files/input-snapshot.ts";
-import { WorkspacePaths } from "../src/files/workspace-paths.ts";
-import type { RuntimeConfig } from "../src/config/environment.ts";
-import { AppError } from "../src/errors.ts";
-import { WorkspaceRootRegistry } from "../src/files/workspace-roots.ts";
-import { createSafeLogger } from "../src/logger.ts";
+} from "../../src/gpt-image/concurrency.ts";
+import type { OutputPublisher } from "../../src/gpt-image/files/atomic-output.ts";
+import type { InputSnapshotter } from "../../src/gpt-image/files/input-snapshot.ts";
+import { WorkspacePaths } from "../../src/gpt-image/files/workspace-paths.ts";
+import type { RuntimeConfig } from "../../src/gpt-image/config/environment.ts";
+import { AppError } from "../../src/gpt-image/errors.ts";
+import { WorkspaceRootRegistry } from "../../src/gpt-image/files/workspace-roots.ts";
+import { createSafeLogger } from "../../src/gpt-image/logger.ts";
 import type {
   ImageProvider,
   ProviderEditRequest,
   ProviderGenerateRequest,
   ProviderImage,
-} from "../src/openai/types.ts";
-import { createProcessToolContext } from "../src/process-context.ts";
-import { createImageServer } from "../src/server.ts";
-import type { ToolContext, ToolOperations } from "../src/tools/types.ts";
+} from "../../src/gpt-image/openai/types.ts";
+import { createProcessToolContext } from "../../src/gpt-image/process-context.ts";
+import { createImageServer } from "../../src/gpt-image/server.ts";
+import type { ToolContext, ToolOperations } from "../../src/gpt-image/tools/types.ts";
 import { makeGif, makePng, makeSvg } from "./helpers/image-fixtures.ts";
 
 function asRecord(value: unknown): Record<string, unknown> {

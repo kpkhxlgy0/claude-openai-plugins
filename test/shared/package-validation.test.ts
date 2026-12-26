@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { findUnapprovedEndpointLiterals } from "../scripts/endpoint-literals.mjs";
+import { findUnapprovedEndpointLiterals } from "../../scripts/endpoint-literals.mjs";
 
 test("endpoint scanning catches uppercase schemes and bracketed hosts", () => {
   const uppercaseIpv6 = ["HT", "TPS://[2001:db8::1]/v1"].join("");

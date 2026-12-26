@@ -13,7 +13,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const projectRoot = fileURLToPath(new URL("../..", import.meta.url));
+const projectRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const smokePluginName = "gpt-image-host-smoke";
 const alternateSmokePluginName = "gpt-image-host-smoke-alternate";
 

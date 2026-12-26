@@ -15,12 +15,12 @@ await build({
   absWorkingDir: projectRoot,
   stdin: {
     contents: [
-      'import "./src/index.ts";',
-      'export { inspectImage } from "./src/images/inspect-image.ts";',
+      'import "./src/gpt-image/index.ts";',
+      'export { inspectImage } from "./src/gpt-image/images/inspect-image.ts";',
     ].join("\n"),
     loader: "ts",
     resolveDir: projectRoot,
-    sourcefile: "src/bundle-entry.ts",
+    sourcefile: "src/gpt-image/bundle-entry.ts",
   },
   outfile,
   platform: "node",

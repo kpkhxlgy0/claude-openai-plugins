@@ -13,7 +13,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const projectRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
+const projectRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 function isolatedGitEnvironment(): NodeJS.ProcessEnv {
   const env = { ...process.env };
@@ -245,7 +245,7 @@ test("Git-index blobs are read by object ID even when a path resembles stage syn
     const {
       parseGitIndexEntries,
       readGitBlobText,
-    } = await import("../scripts/git-index.mjs");
+    } = await import("../../scripts/git-index.mjs");
     const entries = parseGitIndexEntries(
       `100644 ${ambiguousBlob} 0\t0:leak.txt\0`,
     );
@@ -481,10 +481,10 @@ test("package validator approves only the exact XML identifier literals on www.w
     }
     for (const approvedFile of [
       "src/identifier-literals.ts",
-      "src/images/svg.ts",
-      "test/helpers/image-fixtures.ts",
-      "test/svg-inspection.test.ts",
-      "test/package-validator.test.ts",
+      "src/gpt-image/images/svg.ts",
+      "test/gpt-image/helpers/image-fixtures.ts",
+      "test/gpt-image/svg-inspection.test.ts",
+      "test/shared/package-validator.test.ts",
     ]) {
       assert.ok(
         !output.includes(`unapproved endpoint URL literal: ${approvedFile}`),

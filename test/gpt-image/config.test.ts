@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AppError, toErrorResult } from "../src/errors.ts";
-import { validateOpenAIBaseUrl } from "../src/config/base-url.ts";
-import { loadEnvironment } from "../src/config/environment.ts";
+import { AppError, toErrorResult } from "../../src/gpt-image/errors.ts";
+import { validateOpenAIBaseUrl } from "../../src/gpt-image/config/base-url.ts";
+import { loadEnvironment } from "../../src/gpt-image/config/environment.ts";
 
 test("validateOpenAIBaseUrl defaults and normalizes trailing slashes", () => {
   assert.equal(validateOpenAIBaseUrl(undefined), "https://api.openai.com/v1");

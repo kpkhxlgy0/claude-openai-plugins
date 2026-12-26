@@ -1,4 +1,4 @@
-/// <reference path="../../node_modules/@jsquash/webp/emscripten-types.d.ts" />
+/// <reference path="../../../node_modules/@jsquash/webp/emscripten-types.d.ts" />
 
 declare const __BUNDLED_WEBP_WASM__: boolean;
 

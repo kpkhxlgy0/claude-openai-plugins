@@ -15,24 +15,24 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { AppError } from "../src/errors.ts";
-import { inspectImage } from "../src/images/inspect-image.ts";
+import { AppError } from "../../src/gpt-image/errors.ts";
+import { inspectImage } from "../../src/gpt-image/images/inspect-image.ts";
 import {
   createInputSnapshotter,
   MAX_AGGREGATE_INPUT_BYTES,
   MAX_INPUT_BYTES,
   snapshotInputs,
-} from "../src/files/input-snapshot.ts";
+} from "../../src/gpt-image/files/input-snapshot.ts";
 import {
   createOutputPublisher,
   publishOutput,
-} from "../src/files/atomic-output.ts";
-import { makeDefaultOutputPath } from "../src/files/default-output.ts";
+} from "../../src/gpt-image/files/atomic-output.ts";
+import { makeDefaultOutputPath } from "../../src/gpt-image/files/default-output.ts";
 import {
   type ResolvedInputPath,
   WorkspacePaths,
-} from "../src/files/workspace-paths.ts";
-import { WorkspaceRootRegistry } from "../src/files/workspace-roots.ts";
+} from "../../src/gpt-image/files/workspace-paths.ts";
+import { WorkspaceRootRegistry } from "../../src/gpt-image/files/workspace-roots.ts";
 import {
   corruptWebPBitstream,
   makeBaselineJpeg,

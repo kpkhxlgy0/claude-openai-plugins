@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AppError } from "../src/errors.ts";
-import { inspectGif } from "../src/images/gif.ts";
-import { inspectImage } from "../src/images/inspect-image.ts";
-import { inspectOutputImage } from "../src/images/inspect-output.ts";
+import { AppError } from "../../src/gpt-image/errors.ts";
+import { inspectGif } from "../../src/gpt-image/images/gif.ts";
+import { inspectImage } from "../../src/gpt-image/images/inspect-image.ts";
+import { inspectOutputImage } from "../../src/gpt-image/images/inspect-output.ts";
 import {
   MAX_GIF_FRAMES,
   MAX_GIF_TOTAL_FRAME_PIXELS,
   MAX_IMAGE_PIXELS,
   type OutputImageFormat,
-} from "../src/images/types.ts";
+} from "../../src/gpt-image/images/types.ts";
 import {
   makeBaselineJpeg,
   makeGif,

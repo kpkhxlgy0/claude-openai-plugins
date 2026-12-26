@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AppError } from "../src/errors.ts";
-import { inspectOutputImage } from "../src/images/inspect-output.ts";
-import { inspectSvg } from "../src/images/svg.ts";
-import { MAX_SVG_BYTES } from "../src/images/types.ts";
+import { AppError } from "../../src/gpt-image/errors.ts";
+import { inspectOutputImage } from "../../src/gpt-image/images/inspect-output.ts";
+import { inspectSvg } from "../../src/gpt-image/images/svg.ts";
+import { MAX_SVG_BYTES } from "../../src/gpt-image/images/types.ts";
 import { makePng, makeSvg } from "./helpers/image-fixtures.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";

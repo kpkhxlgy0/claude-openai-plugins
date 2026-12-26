@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
 import test from "node:test";
-import { AppError } from "../src/errors.ts";
-import { inspectImage } from "../src/images/inspect-image.ts";
-import { decodeStrictBase64 } from "../src/images/strict-base64.ts";
+import { AppError } from "../../src/gpt-image/errors.ts";
+import { inspectImage } from "../../src/gpt-image/images/inspect-image.ts";
+import { decodeStrictBase64 } from "../../src/gpt-image/images/strict-base64.ts";
 import {
   buildPng,
   corruptWebPBitstream,
