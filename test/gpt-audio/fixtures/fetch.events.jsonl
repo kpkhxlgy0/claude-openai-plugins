@@ -1,0 +1,16 @@
+{"type":"thread.started","thread_id":"00000000-0000-0000-0000-000000000000"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Under-development features enabled: local_thread_store_compression. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in <LOCAL_PATH>","severity":"warning"}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"I’ll check the task once and report its status without generating or downloading audio.","phase":"commentary"}}
+{"type":"item.started","item":{"id":"item_2","type":"tool_call","tool":"exec"}}
+{"type":"item.completed","item":{"id":"item_2","type":"tool_call","tool":"exec"}}
+{"type":"item.started","item":{"id":"item_3","type":"tool_call","tool":"exec"}}
+{"type":"item.completed","item":{"id":"item_3","type":"tool_call","tool":"exec"}}
+{"type":"item.started","item":{"id":"item_4","type":"tool_call","tool":"exec"}}
+{"type":"item.started","item":{"id":"item_5","type":"mcp_tool_call","server":"codex_apps","tool":"sound.get_audio_result","arguments":{"task_id":"audiogen_00000000000000000000000000000000"},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_5","type":"mcp_tool_call","server":"codex_apps","tool":"sound.get_audio_result","arguments":{"task_id":"audiogen_00000000000000000000000000000000"},"result":{"content":[{"type":"resource_link","uri":"sediment://file_00000000000000000000000000000000","name":"music-1s-000000000000.wav","mimeType":"audio/wav","size":192044,"_meta":{"openai/downloadUrl":"https://sdmntpreastus2.oaiusercontent.com/REDACTED?sig=REDACTED"}},{"type":"resource_link","uri":"sediment://file_00000000000000000000000000000000","name":"music-1s-000000000000.dat","mimeType":"application/octet-stream","size":13985,"_meta":{"openai/downloadUrl":"https://sdmntpreastus2.oaiusercontent.com/REDACTED?sig=REDACTED"}},{"type":"text","text":"Task ID: audiogen_00000000000000000000000000000000"}],"structured_content":null},"error":null,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"tool_call","tool":"exec"}}
+{"type":"item.started","item":{"id":"item_6","type":"tool_call","tool":"exec"}}
+{"type":"item.completed","item":{"id":"item_6","type":"tool_call","tool":"exec"}}
+{"type":"item.completed","item":{"id":"item_7","type":"agent_message","text":"Task found. Completion was not explicitly confirmed.\nResult tool calls: 1\nGeneration tool calls: 0\nErrors: None","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":79724,"cached_input_tokens":63073,"cache_write_input_tokens":0,"output_tokens":1162,"reasoning_output_tokens":669}}

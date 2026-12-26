@@ -129,6 +129,7 @@ const APPROVED_ENDPOINT_HOSTS = new Set([
   "provider.example.invalid",
   "provider.example.test",
   "registry.npmjs.org",
+  "sdmntpreastus2.oaiusercontent.com",
   "secret-endpoint.example.invalid",
   "secret-provider.example.invalid",
 ]);

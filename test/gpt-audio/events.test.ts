@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  isAgentActivity,
+  parseEventLine,
+  readSoundCall,
+  readTaskId,
+  type CodexEvent,
+  type SoundCallEvent,
+} from "../../src/gpt-audio/codex/events.ts";
+import {
+  FIXTURE_TASK_ID,
+  loadFixtureLines,
+  soundCall,
+} from "./helpers/codex-events.ts";
+
+function parsed(line: string): CodexEvent {
+  const event = parseEventLine(line);
+  assert.ok(event !== undefined, `not an event: ${line}`);
+  return event;
+}
+
+function soundCallsIn(name: "generate" | "fetch"): SoundCallEvent[] {
+  return loadFixtureLines(name)
+    .map((line) => readSoundCall(parsed(line)))
+    .filter((call) => call !== undefined);
+}
+
+function textResult(...texts: string[]): unknown {
+  return { content: texts.map((text) => ({ type: "text", text })) };
+}
+
+test("parseEventLine reads every line of the recorded runs", () => {
+  const generate = loadFixtureLines("generate");
+  const fetch = loadFixtureLines("fetch");
+  assert.equal(generate.length, 20);
+  assert.equal(fetch.length, 16);
+  for (const line of [...generate, ...fetch]) {
+    assert.deepEqual(parseEventLine(line), JSON.parse(line));
+  }
+});
+
+test("parseEventLine accepts a line that still has its carriage return", () => {
+  assert.deepEqual(parseEventLine('{"type":"turn.started"}\r'), {
+    type: "turn.started",
+  });
+});
+
+test("parseEventLine ignores lines that are not events", () => {
+  const lines = [
+    "",
+    "  ",
+    "not json",
+    '{"type":"turn.started"',
+    "null",
+    "1",
+    '"turn.started"',
+    '[{"type":"turn.started"}]',
+    "{}",
+    '{"type":1}',
+    '{"type":null}',
+  ];
+  for (const line of lines) {
+    assert.equal(parseEventLine(line), undefined, JSON.stringify(line));
+  }
+});
+
+test("parseEventLine keeps an event whose item is not an object, without the item", () => {
+  for (const item of ["null", "1", '"item"', "[]"]) {
+    assert.deepEqual(parseEventLine(`{"type":"turn.completed","item":${item}}`), {
+      type: "turn.completed",
+    });
+  }
+});
+
+test("readSoundCall finds the one generation call of the recorded run", () => {
+  const calls = soundCallsIn("generate");
+  assert.equal(calls.length, 2);
+  const [started, completed] = calls;
+  assert.ok(started !== undefined && completed !== undefined);
+
+  assert.equal(started.itemId, "item_8");
+  assert.equal(started.kind, "generate");
+  assert.equal(started.phase, "started");
+  assert.equal(started.status, "in_progress");
+  assert.equal(started.result, null);
+
+  assert.equal(completed.itemId, "item_8");
+  assert.equal(completed.kind, "generate");
+  assert.equal(completed.phase, "completed");
+  assert.equal(completed.status, "completed");
+  assert.deepEqual(completed.arguments, started.arguments);
+  assert.equal(readTaskId(completed.result), FIXTURE_TASK_ID);
+});
+
+test("readSoundCall finds the one result call of the recorded fetch", () => {
+  const calls = soundCallsIn("fetch");
+  assert.deepEqual(
+    calls.map(({ itemId, kind, phase }) => ({ itemId, kind, phase })),
+    [
+      { itemId: "item_5", kind: "get_result", phase: "started" },
+      { itemId: "item_5", kind: "get_result", phase: "completed" },
+    ],
+  );
+  assert.deepEqual(calls[1]?.arguments, { task_id: FIXTURE_TASK_ID });
+});
+
+test("readSoundCall counts every other sound tool as other", () => {
+  for (const tool of [
+    "sound.extend_audio",
+    "sound.",
+    "sound.generate_audio_v2",
+    "sound.Generate_audio",
+  ]) {
+    const event = parsed(soundCall({ id: "item_1", tool, phase: "started" }));
+    assert.equal(readSoundCall(event)?.kind, "other", tool);
+  }
+});
+
+test("readSoundCall ignores tools of other servers and other item types", () => {
+  const tool = "sound.generate_audio";
+  const otherServer = soundCall({
+    id: "item_1",
+    tool,
+    phase: "completed",
+    server: "node_repl",
+  });
+  assert.equal(readSoundCall(parsed(otherServer)), undefined);
+
+  const otherTool = soundCall({ id: "item_1", tool: "drive.search", phase: "started" });
+  assert.equal(readSoundCall(parsed(otherTool)), undefined);
+
+  const item = { id: "item_1", type: "tool_call", server: "codex_apps", tool };
+  assert.equal(readSoundCall({ type: "item.started", item }), undefined);
+});
+
+test("readSoundCall reads the phase from the event type", () => {
+  const item = {
+    id: "item_1",
+    type: "mcp_tool_call",
+    server: "codex_apps",
+    tool: "sound.generate_audio",
+    status: "in_progress",
+  };
+  assert.equal(readSoundCall({ type: "item.updated", item })?.phase, "updated");
+  assert.equal(readSoundCall({ type: "turn.completed", item }), undefined);
+  assert.equal(readSoundCall({ type: "item.started" }), undefined);
+});
+
+test("readSoundCall reports a status it does not know as unknown", () => {
+  const options = { id: "item_1", tool: "sound.generate_audio" } as const;
+  const statuses = [
+    ["in_progress", "in_progress"],
+    ["completed", "completed"],
+    ["failed", "failed"],
+    ["cancelled", "unknown"],
+    ["", "unknown"],
+  ] as const;
+  for (const [status, expected] of statuses) {
+    const event = parsed(soundCall({ ...options, phase: "completed", status }));
+    assert.equal(readSoundCall(event)?.status, expected, status);
+  }
+});
+
+test("isAgentActivity recognizes collaboration and sub-agent items only", () => {
+  const withItem = (type: string): CodexEvent => ({
+    type: "item.started",
+    item: { id: "item_1", type },
+  });
+  assert.equal(isAgentActivity(withItem("collab_tool_call")), true);
+  assert.equal(isAgentActivity(withItem("sub_agent_activity")), true);
+  assert.equal(isAgentActivity(withItem("tool_call")), false);
+  assert.equal(isAgentActivity(withItem("mcp_tool_call")), false);
+  assert.equal(isAgentActivity({ type: "collab_tool_call" }), false);
+  for (const name of ["generate", "fetch"] as const) {
+    const events = loadFixtureLines(name).map(parsed);
+    assert.equal(events.some(isAgentActivity), false, name);
+  }
+});
+
+test("readTaskId accepts the ids the task id schema accepts", () => {
+  for (const id of [
+    `audiogen_${"a".repeat(16)}`,
+    FIXTURE_TASK_ID,
+    `audiogen_${"9f".repeat(32)}`,
+  ]) {
+    assert.equal(readTaskId(textResult(`Task ID: ${id}`)), id);
+    assert.equal(readTaskId(textResult(`\n Task ID: ${id} \n`)), id);
+  }
+});
+
+test("readTaskId rejects anything but one whole task id text", () => {
+  for (const text of [
+    "Task ID: audiogen_xyz",
+    `Task ID: audiogen_${"0".repeat(15)}`,
+    `Task ID: audiogen_${"0".repeat(65)}`,
+    `Task ID: audiogen_${"A".repeat(32)}`,
+    `Task ID:${FIXTURE_TASK_ID}`,
+    `task id: ${FIXTURE_TASK_ID}`,
+    `Task ID: ${FIXTURE_TASK_ID}.`,
+    `Task ID: ${FIXTURE_TASK_ID}\nTask ID: ${FIXTURE_TASK_ID}`,
+    FIXTURE_TASK_ID,
+    "",
+  ]) {
+    assert.equal(readTaskId(textResult(text)), null, JSON.stringify(text));
+  }
+});
+
+test("readTaskId needs the task id texts to agree", () => {
+  const line = `Task ID: ${FIXTURE_TASK_ID}`;
+  const other = `Task ID: audiogen_${"1".repeat(32)}`;
+  assert.equal(readTaskId(textResult(line, other)), null);
+  assert.equal(readTaskId(textResult(line, line)), FIXTURE_TASK_ID);
+  assert.equal(readTaskId(textResult("Done.", line)), FIXTURE_TASK_ID);
+});
+
+test("readTaskId reads text items only and tolerates malformed results", () => {
+  const text = `Task ID: ${FIXTURE_TASK_ID}`;
+  for (const result of [
+    undefined,
+    null,
+    text,
+    [],
+    {},
+    { content: null },
+    { content: text },
+    { content: [null, 1, text, []] },
+    { content: [{ type: "resource_link", text }] },
+    { content: [{ type: "text" }, { type: "text", text: 1 }] },
+  ]) {
+    assert.equal(readTaskId(result), null, JSON.stringify(result));
+  }
+});

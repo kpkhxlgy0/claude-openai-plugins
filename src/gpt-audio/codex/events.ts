@@ -1,0 +1,124 @@
+import { TASK_ID_PATTERN } from "../limits.ts";
+
+/** One line of `codex exec --json`. Only `type` and the shape of `item` are checked. */
+export type CodexEvent = {
+  readonly type: string;
+  readonly item?: Readonly<Record<string, unknown>>;
+} & Readonly<Record<string, unknown>>;
+
+export type SoundCallKind = "generate" | "get_result" | "other";
+
+export interface SoundCallEvent {
+  readonly itemId: string;
+  readonly kind: SoundCallKind;
+  readonly phase: "started" | "updated" | "completed";
+  readonly status: "in_progress" | "completed" | "failed" | "unknown";
+  readonly arguments: unknown;
+  readonly result: unknown;
+}
+
+const SOUND_SERVER = "codex_apps";
+const SOUND_TOOL_PREFIX = "sound.";
+const TASK_ID_LABEL = "Task ID: ";
+
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseEventLine(line: string): CodexEvent | undefined {
+  const value = parseJson(line);
+  if (!isRecord(value)) return undefined;
+  const { type, item, ...rest } = value;
+  if (typeof type !== "string") return undefined;
+  // An event with a malformed item still counts as an event of its type.
+  return isRecord(item) ? { ...rest, type, item } : { ...rest, type };
+}
+
+function readPhase(eventType: string): SoundCallEvent["phase"] | undefined {
+  switch (eventType) {
+    case "item.started":
+      return "started";
+    case "item.updated":
+      return "updated";
+    case "item.completed":
+      return "completed";
+    default:
+      return undefined;
+  }
+}
+
+function readKind(tool: string): SoundCallKind {
+  switch (tool) {
+    case "sound.generate_audio":
+      return "generate";
+    case "sound.get_audio_result":
+      return "get_result";
+    default:
+      return "other";
+  }
+}
+
+function readStatus(status: unknown): SoundCallEvent["status"] {
+  return status === "in_progress" || status === "completed" || status === "failed"
+    ? status
+    : "unknown";
+}
+
+/** Reads an event of a Sound tool call; any other event gives undefined. */
+export function readSoundCall(event: CodexEvent): SoundCallEvent | undefined {
+  const phase = readPhase(event.type);
+  const item: unknown = event.item;
+  if (phase === undefined || !isRecord(item)) return undefined;
+  const { id, type, server, tool } = item;
+  if (type !== "mcp_tool_call" || server !== SOUND_SERVER) return undefined;
+  if (typeof tool !== "string" || !tool.startsWith(SOUND_TOOL_PREFIX)) return undefined;
+  if (typeof id !== "string") return undefined;
+  return {
+    itemId: id,
+    kind: readKind(tool),
+    phase,
+    status: readStatus(item["status"]),
+    arguments: item["arguments"],
+    result: item["result"],
+  };
+}
+
+/** Tool calls made by other agents may not show up as events of their own. */
+export function isAgentActivity(event: CodexEvent): boolean {
+  const item: unknown = event.item;
+  if (!isRecord(item)) return false;
+  return item["type"] === "collab_tool_call" || item["type"] === "sub_agent_activity";
+}
+
+/** The object entries of a tool result's `content`; empty if there is none. */
+export function readResultContent(
+  result: unknown,
+): ReadonlyArray<Readonly<Record<string, unknown>>> {
+  const content = isRecord(result) ? result["content"] : undefined;
+  return Array.isArray(content) ? content.filter(isRecord) : [];
+}
+
+/**
+ * The task id a result names in a text entry of its own ("Task ID: audiogen_...").
+ * Null when there is none, or when two entries name different ids.
+ */
+export function readTaskId(result: unknown): string | null {
+  const taskIds = new Set<string>();
+  for (const { type, text } of readResultContent(result)) {
+    if (type !== "text" || typeof text !== "string") continue;
+    const line = text.trim();
+    if (!line.startsWith(TASK_ID_LABEL)) continue;
+    const taskId = line.slice(TASK_ID_LABEL.length);
+    if (TASK_ID_PATTERN.test(taskId)) taskIds.add(taskId);
+  }
+  const [taskId, ...others] = taskIds;
+  return taskId === undefined || others.length > 0 ? null : taskId;
+}
