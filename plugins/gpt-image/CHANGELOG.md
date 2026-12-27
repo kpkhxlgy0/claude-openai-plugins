@@ -2,6 +2,19 @@
 
 All notable changes to this plugin are documented in this file.
 
+## [0.3.2] - 2026-12-27
+
+### Fixed
+
+- `THIRD_PARTY_NOTICES.md` now covers every package whose code is in `dist/server.mjs`. It named four of the ten; `ajv`, `ajv-formats`, `fast-deep-equal`, `fast-uri`, `json-schema-traverse`, and `zod-to-json-schema` were missing.
+- Each license text in it is now copied from the license file of its package. The Apache License 2.0 and libwebp texts had been rewrapped.
+
+### Verification
+
+- A new test compares the notices with the packages in the bundle and with their license files.
+- The bundle differs from the one of 0.3.1 only in its version string. Type checking, the unit and protocol tests, the prebuilt-bundle tests, strict package validation, `claude plugin validate`, and the Claude host smoke test passed on Windows with Node.js 26.
+- No paid image API call was made for this release, and no live provider verification was performed.
+
 ## [0.3.1] - 2026-12-27
 
 ### Changed

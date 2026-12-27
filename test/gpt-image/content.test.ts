@@ -787,6 +787,23 @@ test("legal and release files identify the release without unsupported verificat
   );
   assert.match(layoutRelease, /no paid image API call/i);
   assert.match(layoutRelease, /no live provider verification/i);
+  const noticesReleaseStart = changelog.indexOf("\n## [0.3.2] - 2026-12-27\n");
+  assert.ok(
+    noticesReleaseStart >= 0,
+    "CHANGELOG.md must have a 0.3.2 release section",
+  );
+  assert.ok(
+    noticesReleaseStart < layoutReleaseStart,
+    "CHANGELOG.md 0.3.2 release section must precede the 0.3.1 release",
+  );
+  const noticesRelease = changelog.slice(noticesReleaseStart, layoutReleaseStart);
+  assertIncludesAll(
+    noticesRelease,
+    ["`THIRD_PARTY_NOTICES.md`", "`zod-to-json-schema`"],
+    "CHANGELOG.md 0.3.2 release section",
+  );
+  assert.match(noticesRelease, /no paid image API call/i);
+  assert.match(noticesRelease, /no live provider verification/i);
   assert.match(changelog, /API key.{0,100}(?:optional|not required).{0,120}(?:startup|manifest)/is);
   assert.ok(
     changelog.includes(

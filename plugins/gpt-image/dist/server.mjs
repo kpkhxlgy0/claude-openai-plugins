@@ -48248,7 +48248,7 @@ function createImageServer(dependencies) {
 }
 
 // src/gpt-image/index.ts
-var SERVER_VERSION = "0.3.1";
+var SERVER_VERSION = "0.3.2";
 var logger = createSafeLogger();
 async function main() {
   const config2 = loadEnvironment(process.env);
