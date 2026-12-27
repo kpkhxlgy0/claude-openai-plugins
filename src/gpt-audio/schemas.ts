@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isUnsafeTextCharacter } from "../shared/unsafe-text-characters.ts";
 import { MAX_SEED, TASK_ID_PATTERN } from "./limits.ts";
 
 // The server states these limits in the tool descriptions, too.
@@ -28,18 +29,23 @@ export type FetchAudioResultInput = {
   workspace_root?: string;
 };
 
-// C0, DEL and C1 control characters, except a line feed.
-const FORBIDDEN_CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
-
 // Codex has to copy the description exactly, and a model may drop what it does not
 // see. By then, the generation is paid for.
 const OUTER_WHITE_SPACE = /^\s|\s$/;
 
-// Zero-width space, word joiner, byte-order mark and bidirectional controls. The
-// latter also make a text look different from what it is. U+200C and U+200D are
-// allowed: some scripts and emoji need them.
-const FORBIDDEN_INVISIBLE =
-  /[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
+// The user approves the description as it is displayed, so nothing in it may be
+// invisible: tag characters, for one, can spell out a whole hidden sentence.
+// U+200C, U+200D and U+FE0F are allowed: some scripts and emoji need them.
+const INVISIBLE = /(?![\u200c\u200d\ufe0f])\p{Default_Ignorable_Code_Point}/u;
+
+function hasInvisibleText(value: string): boolean {
+  return (
+    INVISIBLE.test(value) ||
+    [...value].some(
+      (character) => character !== "\n" && isUnsafeTextCharacter(character),
+    )
+  );
+}
 
 // With the `u` flag a surrogate pair is one code point, so this finds lone
 // surrogates only: the same test as !value.isWellFormed(), which the ES2022
@@ -55,15 +61,12 @@ const descriptionSchema = z
   .refine((value) => !LONE_SURROGATE.test(value), {
     error: "description must be well-formed Unicode",
   })
-  .refine((value) => !FORBIDDEN_CONTROL.test(value), {
-    error: "description must not contain control characters other than line feeds",
-  })
   .refine((value) => !OUTER_WHITE_SPACE.test(value), {
     error: "description must have no white space at either end",
   })
-  .refine((value) => !FORBIDDEN_INVISIBLE.test(value), {
+  .refine((value) => !hasInvisibleText(value), {
     error:
-      "description must have no zero-width or bidirectional control characters",
+      "description must have no invisible or control characters other than line feeds",
   });
 
 function isWholeSteps(seconds: number): boolean {

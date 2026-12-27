@@ -10,8 +10,12 @@ export interface CodexInspection {
   readonly loginMethod: LoginMethod;
 }
 
+const MAX_VERSION_LENGTH = 32;
+
+/** Null as well when the version is too long to be one. */
 export function parseCodexVersion(output: string): string | null {
-  return /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/.exec(output)?.[1] ?? null;
+  const version = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/.exec(output)?.[1];
+  return version !== undefined && version.length <= MAX_VERSION_LENGTH ? version : null;
 }
 
 /** Codex prints its login status on stderr; both streams are searched. */

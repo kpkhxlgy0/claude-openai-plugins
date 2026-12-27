@@ -1458,6 +1458,31 @@ test("a fetch publishes the sound without a generation", async () => {
   });
 });
 
+test("a fetch beside which a generation may have run publishes nothing", async () => {
+  const item = {
+    id: "item_2",
+    type: "mcp_tool_call",
+    server: "codex_apps",
+    tool: "sound.generate_audio_v2",
+  };
+  const lines = envelope([
+    resultEvent("started"),
+    resultEvent("completed"),
+    JSON.stringify({ type: "item.completed", item }),
+  ]);
+  await withToolContext({ plan: { exec: { lines } } }, async (tools) => {
+    const knowledge = { ...FETCHABLE, generation_calls: null };
+    assertFailure(
+      await runJob(FETCH_PLAN, tools.context),
+      "GENERATION_COUNT_MISMATCH",
+      knowledge,
+    );
+    assert.equal(tools.downloads.length, 0);
+    await assertNothingLeft(tools);
+    await assertRecorded(tools, "GENERATION_COUNT_MISMATCH", knowledge);
+  });
+});
+
 test("a fetch that fails before Codex starts leaves its task fetchable", async () => {
   await withToolContext({}, async (tools) => {
     await writeFile(path.join(tools.workspace, "taken.wav"), "mine");

@@ -117,7 +117,7 @@ function mayHideGeneration(events: readonly CodexEvent[]): boolean {
     const namesGeneration = typeof tool === "string" && tool.includes("generate_audio");
     return (
       isAgentActivity(event) ||
-      (namesGeneration && readSoundCall(event) === undefined)
+      (namesGeneration && readSoundCall(event)?.kind !== "generate")
     );
   });
 }
@@ -260,6 +260,25 @@ test("auditGeneration passes the recorded run", () => {
   assert.equal(report.recoverable, true);
   assert.equal(report.receipt?.sizeBytes, FIXTURE_WAV_BYTES);
   assert.equal(new URL(report.receipt.downloadUrl).hostname, FIXTURE_HOST);
+});
+
+/** The same item with other fields. */
+function withItem(line: string, changes: Record<string, unknown>): string {
+  const event = JSON.parse(line);
+  return JSON.stringify({ ...event, item: { ...event.item, ...changes } });
+}
+
+test("a second generation is counted whatever the type of its item", () => {
+  const second = generation({ id: "item_2", taskId: OTHER_TASK_ID });
+  for (const type of ["app_tool_call", "tool_call", null]) {
+    const lines = second.map((line) => withItem(line, { type }));
+    const label = `type ${type}`;
+    const report = auditRun([...loadFixtureLines("generate"), ...lines]);
+    assertFailed(report, "GENERATION_COUNT_MISMATCH", 2, label);
+    assert.equal(report.recoverable, false, label);
+    const fetched = auditFetchRun([...loadFixtureLines("fetch"), ...lines]);
+    assertFailed(fetched, "GENERATION_COUNT_MISMATCH", 1, label);
+  }
 });
 
 /** The same lines with the tool names as the instruction sheets spell them. */
@@ -742,6 +761,8 @@ test("auditGeneration takes the WAV of a later result call for the same task", (
     recoverable: true,
     failure: null,
     receipt: { downloadUrl: wav.url, sizeBytes: wav.size },
+    otherToolActivity: false,
+    detail: null,
   });
 });
 
@@ -771,6 +792,8 @@ test("auditGeneration reads the task id of a queued generation", () => {
     recoverable: true,
     failure: null,
     receipt: { downloadUrl: wav.url, sizeBytes: wav.size },
+    otherToolActivity: false,
+    detail: null,
   });
 
   const unfinished = auditRun(envelope([...queued, ...polled]));
@@ -860,14 +883,27 @@ test("a run without a single event has an unknown number of generation calls", (
   assertFailed(auditRun([threadStarted], exit), "CODEX_FAILED", 0, "one event");
 });
 
+/** One event that names the generation tool in a way that is not counted. */
+const TRACE_LINES: readonly string[] = [
+  { type: "mcp_tool_call", server: "sound", tool: "generate_audio" },
+  { type: "mcp_tool_call", server: "node_repl", tool: "sound.generate_audio" },
+  { type: "mcp_tool_call", server: "codex_apps", tool: "audio.generate_audio" },
+  // Sound calls, but not of the tool that is asked for.
+  { type: "mcp_tool_call", server: "codex_apps", tool: "sound.generate_audio_v2" },
+  { type: "mcp_tool_call", server: "codex_apps", tool: "sound_generate_audio_v2" },
+  { type: "tool_call", tool: "mcp__codex_apps__sound__generate_audio" },
+  { tool: "sound_generate_audio" },
+].map((item) =>
+  JSON.stringify({ type: "item.completed", item: { id: "item_trace", ...item } }),
+);
+
 /** Runs whose events do not show every generation call that may have been made. */
 const UNCOUNTABLE_RUNS: ReadonlyArray<{
   readonly label: string;
   readonly lines?: readonly string[];
   readonly exit?: CodexExit;
   readonly damagedLines?: number;
-  /** Null for a run that has nothing else wrong with it. */
-  readonly failure: ErrorCode | null;
+  readonly failure: ErrorCode;
 }> = [
   {
     label: "another agent",
@@ -880,23 +916,17 @@ const UNCOUNTABLE_RUNS: ReadonlyArray<{
     exit: { kind: "output_limit" },
     failure: "CODEX_FAILED",
   },
-  ...[
-    { type: "mcp_tool_call", server: "sound", tool: "generate_audio" },
-    { type: "mcp_tool_call", server: "node_repl", tool: "sound.generate_audio" },
-    { type: "mcp_tool_call", server: "codex_apps", tool: "audio.generate_audio" },
-    { type: "tool_call", tool: "mcp__codex_apps__sound__generate_audio" },
-    { tool: "sound_generate_audio" },
-  ].map((item) => ({
-    label: JSON.stringify(item),
-    lines: [JSON.stringify({ type: "item.completed", item })],
-    failure: null,
+  ...TRACE_LINES.map((line) => ({
+    label: line,
+    lines: [line],
+    failure: "GENERATION_COUNT_MISMATCH" as const,
   })),
 ];
 
 /** Every ending of such a run, in a stream that holds `lines` as well. */
 function uncountableRuns(
   lines: readonly string[],
-): Array<{ label: string; facts: CodexRunFacts; failure: ErrorCode | null }> {
+): Array<{ label: string; facts: CodexRunFacts; failure: ErrorCode }> {
   return UNCOUNTABLE_RUNS.map(
     ({ label, lines: others = [], exit = EXIT_OK, damagedLines = 0, failure }) => ({
       label,
@@ -909,7 +939,7 @@ function uncountableRuns(
 test("auditGeneration does not report 0 calls when one may have gone unseen", () => {
   for (const { label, facts, failure } of uncountableRuns([])) {
     const report = auditGeneration(facts, EXPECTED);
-    assertFailed(report, failure ?? "SOUND_TOOL_NOT_CALLED", null, label);
+    assertFailed(report, failure, null, label);
     assert.equal(report.taskId, null, label);
     assert.equal(report.recoverable, false, label);
     // The snapshot goes on counting what it recognizes.
@@ -917,22 +947,55 @@ test("auditGeneration does not report 0 calls when one may have gone unseen", ()
   }
   for (const { label, facts, failure } of uncountableRuns(generation())) {
     const report = auditGeneration(facts, EXPECTED);
-    assert.equal(report.failure, failure, label);
-    assert.equal(report.generationCalls, 1, label);
+    assertFailed(report, failure, 1, label);
+    assert.equal(report.taskId, FIXTURE_TASK_ID, label);
+    assert.equal(
+      report.recoverable,
+      snapshotGeneration(facts.events, EXPECTED).recoverable,
+      label,
+    );
   }
 });
 
 test("auditFetch does not report 0 calls when one may have gone unseen", () => {
-  for (const { label, facts, failure } of uncountableRuns([])) {
-    const report = auditFetch(facts, FIXTURE_TASK_ID);
-    assertFailed(report, failure ?? "SOUND_TOOL_NOT_CALLED", null, label);
-    assert.equal(report.taskId, FIXTURE_TASK_ID, label);
-    assert.equal(report.recoverable, true, label);
+  // With and without a result call that is just as requested.
+  for (const lines of [[], resultCall()]) {
+    for (const { label, facts, failure } of uncountableRuns(lines)) {
+      const report = auditFetch(facts, FIXTURE_TASK_ID);
+      assertFailed(report, failure, null, label);
+      assert.equal(report.taskId, FIXTURE_TASK_ID, label);
+      assert.equal(report.recoverable, true, label);
+    }
   }
   for (const { label, facts, failure } of uncountableRuns(generation())) {
-    const report = auditFetch(facts, FIXTURE_TASK_ID);
-    assertFailed(report, failure ?? "GENERATION_COUNT_MISMATCH", 1, label);
+    assertFailed(auditFetch(facts, FIXTURE_TASK_ID), failure, 1, label);
   }
+});
+
+test("the trace of an uncounted generation ranks right after a run that failed", () => {
+  const [trace = ""] = TRACE_LINES;
+  const wrong = generation({ arguments: { ...ARGUMENTS, seed: 1 }, status: "failed" });
+  const extend = call(EXTEND, { id: "item_3" });
+  const lines = [trace, ...wrong, ...extend];
+  assertFailed(auditRun(envelope(lines)), "GENERATION_COUNT_MISMATCH", 1);
+  assertFailed(auditRun(envelope(lines), { kind: "timeout" }), "TIMEOUT", 1);
+  assertFailed(
+    auditRun(envelope([...lines, AGENT_LINE])),
+    "UNEXPECTED_AGENT_ACTIVITY",
+    1,
+  );
+
+  const good = auditRun(envelope([...generation(), trace]));
+  assertFailed(good, "GENERATION_COUNT_MISMATCH", 1, "next to the requested call");
+  assert.equal(good.recoverable, true);
+
+  const fetched = [trace, ...resultCall({ status: "failed" }), ...extend];
+  assertFailed(auditFetchRun(envelope(fetched)), "GENERATION_COUNT_MISMATCH", null);
+  assertFailed(
+    auditFetchRun(envelope([...fetched, AGENT_LINE])),
+    "UNEXPECTED_AGENT_ACTIVITY",
+    null,
+  );
 });
 
 test("a stream that was read completely and shows no call counts 0", () => {
@@ -970,6 +1033,189 @@ test("auditGeneration reports the first violation in the fixed order", () => {
     assertFailed(auditRun(envelope(lines), exit), failure, generationCalls, failure);
   }
   assertFailed(auditRun(envelope(extend)), "SOUND_TOOL_NOT_CALLED", 0);
+});
+
+test("both audits report that Codex used other tools, without failing the run", () => {
+  const generated = loadFixtureLines("generate");
+  const fetched = loadFixtureLines("fetch");
+  assert.equal(auditRun(generated).otherToolActivity, false);
+  assert.equal(auditFetchRun(fetched).otherToolActivity, false);
+
+  for (const item of [
+    { type: "command_execution", command: "ls", status: "completed" },
+    { type: "file_change", changes: [], status: "completed" },
+    { type: "web_search", query: "x" },
+    { type: "mcp_tool_call", server: "files", tool: "read", status: "completed" },
+    { type: "mcp_tool_call", server: "codex_apps", tool: "drive.search" },
+    { type: "something_new" },
+  ]) {
+    const label = JSON.stringify(item);
+    const line = JSON.stringify({ type: "item.completed", item: { id: "x", ...item } });
+    // Before the last event, which is the end of the turn.
+    const insert = (lines: string[]): string[] => [
+      ...lines.slice(0, -1),
+      line,
+      ...lines.slice(-1),
+    ];
+    assert.deepEqual(
+      auditRun(insert(generated)),
+      { ...auditRun(generated), otherToolActivity: true },
+      label,
+    );
+    assert.deepEqual(
+      auditFetchRun(insert(fetched)),
+      { ...auditFetchRun(fetched), otherToolActivity: true },
+      label,
+    );
+  }
+
+  // Whatever else is wrong with the run.
+  const command = JSON.stringify({
+    type: "item.started",
+    item: { type: "command_execution" },
+  });
+  const timeout: CodexExit = { kind: "timeout" };
+  assert.equal(auditRun(envelope([command]), timeout).otherToolActivity, true);
+  assert.equal(auditFetchRun(envelope([command]), timeout).otherToolActivity, true);
+});
+
+/** The lines of a call whose end is replaced by a failure like this one. */
+function failedCall(
+  [started = "", completed = ""]: string[],
+  failure: { error?: unknown; result?: unknown },
+): string[] {
+  const fields = { error: null, result: null, ...failure, status: "failed" };
+  return [started, withItem(completed, fields)];
+}
+
+const CALL_FAILURE = "The Sound tool refused this request";
+const CONTENT_FAILURE = {
+  content: [
+    { type: "text", text: "First line" },
+    { type: "resource_link", text: "not a text entry" },
+    { type: "text", text: 7 },
+    { type: "text", text: "Second line" },
+  ],
+};
+const TURN_FAILURE = "You have reached your usage limit";
+
+function turnFailed(error: unknown): string {
+  return JSON.stringify({ type: "turn.failed", error });
+}
+
+test("both audits report what the failed call says, if it is the requested one", () => {
+  const cases: Array<[label: string, failure: object, detail: string | null]> = [
+    ["an error", { error: { message: CALL_FAILURE } }, CALL_FAILURE],
+    [
+      "an error and a content",
+      { error: { message: CALL_FAILURE }, result: CONTENT_FAILURE },
+      CALL_FAILURE,
+    ],
+    ["a content", { result: CONTENT_FAILURE }, "First line\nSecond line"],
+    [
+      "an error without a text",
+      { error: { message: 7 }, result: CONTENT_FAILURE },
+      "First line\nSecond line",
+    ],
+    ["nothing", {}, null],
+    ["an error that is only a text", { error: CALL_FAILURE }, null],
+  ];
+  for (const [label, failure, detail] of cases) {
+    const generated = auditRun(envelope(failedCall(generation(), failure)));
+    assertFailed(generated, "GENERATION_FAILED", 1, label);
+    assert.equal(generated.detail, detail, label);
+    const fetched = auditFetchRun(envelope(failedCall(resultCall(), failure)));
+    assertFailed(fetched, "GENERATION_FAILED", 0, label);
+    assert.equal(fetched.detail, detail, label);
+  }
+});
+
+test("a failed call that was not requested like this is not quoted", () => {
+  const failure = { error: { message: CALL_FAILURE } };
+  const wrongSeed = { arguments: { ...ARGUMENTS, seed: 1 } };
+  const changed = generation(wrongSeed);
+  const [started = ""] = generation();
+  const second = generation({ id: "item_2", taskId: OTHER_TASK_ID });
+  const noArguments = generation().map((line) => without(line, "arguments"));
+  for (const [label, lines] of [
+    ["other arguments", failedCall(changed, failure)],
+    ["arguments that changed", failedCall([started, changed[1] ?? ""], failure)],
+    ["no arguments", failedCall(noArguments, failure)],
+    ["one of two generations", [...failedCall(generation(), failure), ...second]],
+    ["another Sound tool", failedCall(call(EXTEND), failure)],
+    ["a call that did not fail", [started, withItem(generation()[1] ?? "", failure)]],
+  ] as const) {
+    assert.equal(auditRun(envelope(lines)).detail, null, label);
+  }
+
+  const extra = { task_id: FIXTURE_TASK_ID, note: "x" };
+  for (const [label, lines] of [
+    ["another task", failedCall(resultCall({ arguments: { task_id: OTHER_TASK_ID } }), failure)],
+    ["more arguments", failedCall(resultCall({ arguments: extra }), failure)],
+    ["not the last call", [...failedCall(resultCall(), failure), ...resultCall({ id: "item_3" })]],
+    ["a generation", failedCall(generation(), failure)],
+  ] as const) {
+    assert.equal(auditFetchRun(envelope(lines)).detail, null, label);
+  }
+});
+
+test("without a text of the call, both audits report why the turn failed", () => {
+  const other = turnFailed({ message: "a later one" });
+  const failure = { error: { message: CALL_FAILURE } };
+  const wrong = generation({ arguments: { ...ARGUMENTS, seed: 1 } });
+  const cases: Array<[label: string, lines: string[], detail: string | null]> = [
+    ["no call", [turnFailed({ message: TURN_FAILURE }), other], TURN_FAILURE],
+    [
+      "a call that is not quoted",
+      [...failedCall(wrong, failure), turnFailed({ message: TURN_FAILURE })],
+      TURN_FAILURE,
+    ],
+    [
+      "a failed call without a text",
+      [
+        ...failedCall(generation(), {}),
+        ...failedCall(resultCall(), {}),
+        turnFailed({ message: TURN_FAILURE }),
+      ],
+      TURN_FAILURE,
+    ],
+    ["no message", [turnFailed({ code: 1 }), other], null],
+    ["a message that is not a text", [turnFailed({ message: 7 })], null],
+    ["no error", [turnFailed(null)], null],
+  ];
+  for (const [label, lines, detail] of cases) {
+    assert.equal(auditRun(envelope(lines)).detail, detail, label);
+    assert.equal(auditFetchRun(envelope(lines)).detail, detail, label);
+  }
+
+  // The call that failed says more than the turn that ended because of it.
+  const both = turnFailed({ message: TURN_FAILURE });
+  const generated = envelope([...failedCall(generation(), failure), both]);
+  assert.equal(auditRun(generated).detail, CALL_FAILURE);
+  const fetched = envelope([...failedCall(resultCall(), failure), both]);
+  assert.equal(auditFetchRun(fetched).detail, CALL_FAILURE);
+});
+
+test("what the model of Codex wrote is never reported", () => {
+  const secret = "text of a private file";
+  const written = [
+    { type: "agent_message", text: secret, phase: "final_answer" },
+    { type: "reasoning", text: secret },
+    { type: "error", message: secret },
+    { type: "command_execution", aggregated_output: secret, status: "failed" },
+  ].map((item) => JSON.stringify({ type: "item.completed", item: { id: "x", ...item } }));
+  for (const lines of [
+    envelope(written),
+    envelope(written, { completed: false }),
+    envelope([...written, ...generation(), ...resultCall()]),
+  ]) {
+    assert.equal(auditRun(lines).detail, null);
+    assert.equal(auditFetchRun(lines).detail, null);
+  }
+  for (const name of ["generate", "fetch"] as const) {
+    assert.equal(auditRun(loadFixtureLines(name)).detail, null, name);
+    assert.equal(auditFetchRun(loadFixtureLines(name)).detail, null, name);
+  }
 });
 
 test("a damaged event line fails both audits", () => {

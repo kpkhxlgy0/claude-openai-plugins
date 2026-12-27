@@ -70,6 +70,18 @@ export interface QuickResult {
   readonly timedOut: boolean;
 }
 
+/**
+ * According to its documentation, Codex otherwise follows the AGENTS.md files from
+ * the nearest parent directory that is a repository down to its working directory.
+ * These could be anyone's instructions.
+ */
+const IGNORE_PROJECT_DOCS = [
+  "-c",
+  "project_root_markers=[]",
+  "-c",
+  "project_doc_max_bytes=0",
+] as const;
+
 export function codexExecArguments(
   workDir: string,
   lastMessagePath: string,
@@ -84,6 +96,7 @@ export function codexExecArguments(
     "--color",
     "never",
     "--json",
+    ...IGNORE_PROJECT_DOCS,
     "-C",
     workDir,
     "-o",
@@ -202,10 +215,10 @@ function startTreeKill(pid: number, platform: NodeJS.Platform): TreeKill {
     return FINISHED_KILL;
   }
   const systemRoot = readSystemVariable(process.env, "SystemRoot");
-  const taskkill =
-    systemRoot === undefined
-      ? "taskkill.exe"
-      : path.join(systemRoot, "System32", "taskkill.exe");
+  // Windows looks for a bare name in the working directory first, which is the
+  // user's project.
+  if (systemRoot === undefined) return FINISHED_KILL;
+  const taskkill = path.join(systemRoot, "System32", "taskkill.exe");
   let killer: ChildProcess;
   try {
     killer = spawn(taskkill, ["/pid", String(pid), "/T", "/F"], {

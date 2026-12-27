@@ -1,9 +1,11 @@
 import type { ErrorCode } from "../errors.ts";
 import {
   isAgentActivity,
+  isOtherToolActivity,
   isRecord,
-  isUnrecognizedGeneration,
+  isUncountedGeneration,
   readResultContent,
+  readResultTexts,
   readSoundCall,
   readTaskId,
   readTaskIds,
@@ -44,6 +46,14 @@ export interface AuditReport {
   readonly failure: ErrorCode | null;
   /** Always present when the run passed the audit, null otherwise. */
   readonly receipt: WavReceipt | null;
+  /** Whether Codex did anything besides; this does not fail the audit. */
+  readonly otherToolActivity: boolean;
+  /**
+   * Why the Sound call or the turn failed, as the Sound tool or the Codex CLI put
+   * it. Never what the model of Codex wrote: a description could make it repeat
+   * private files. Not cleaned: it may hold links.
+   */
+  readonly detail: string | null;
 }
 
 export interface GenerationSnapshot {
@@ -80,6 +90,7 @@ interface SoundCall {
   /** Of the last use; "in_progress" while that has not completed. */
   readonly status: SoundCallEvent["status"];
   readonly result: unknown;
+  readonly error: unknown;
 }
 
 /** One entry per group, ordered by when the last use of each began. */
@@ -108,6 +119,7 @@ function addEvent(group: EventGroup, event: SoundCallEvent): boolean {
 
 function summarizeGroup({ kind, events, uses, open }: EventGroup): SoundCall {
   const completed = events.filter((event) => event.phase === "completed").at(-1);
+  const last = completed ?? events.at(-1);
   return {
     kind,
     hasId: events.every((event) => event.itemId !== null),
@@ -118,7 +130,8 @@ function summarizeGroup({ kind, events, uses, open }: EventGroup): SoundCall {
       .filter((args) => args !== undefined),
     // A use without a completed event is still running, whatever it says.
     status: open ? "in_progress" : (completed?.status ?? "in_progress"),
-    result: (completed ?? events.at(-1))?.result,
+    result: last?.result,
+    error: last?.error,
   };
 }
 
@@ -243,7 +256,10 @@ function readReceipt(result: unknown, taskId: string): WavReceipt | null {
   return { downloadUrl, sizeBytes: size };
 }
 
-/** The checks both audits start with: how the run ended and who took part. */
+/**
+ * The checks both audits start with: how the run ended, who took part and whether
+ * there may have been a generation that is not counted.
+ */
 function findRunFailure({ events, exit, damagedLines }: CodexRunFacts): ErrorCode | null {
   if (exit.kind === "timeout") return "TIMEOUT";
   if (
@@ -255,7 +271,8 @@ function findRunFailure({ events, exit, damagedLines }: CodexRunFacts): ErrorCod
   ) {
     return "CODEX_FAILED";
   }
-  return events.some(isAgentActivity) ? "UNEXPECTED_AGENT_ACTIVITY" : null;
+  if (events.some(isAgentActivity)) return "UNEXPECTED_AGENT_ACTIVITY";
+  return events.some(isUncountedGeneration) ? "GENERATION_COUNT_MISMATCH" : null;
 }
 
 function asksForTask(call: SoundCall, taskId: string): boolean {
@@ -286,12 +303,39 @@ function reportCount(
     exit.kind === "output_limit" ||
     damagedLines > 0 ||
     events.some(isAgentActivity) ||
-    events.some(isUnrecognizedGeneration);
+    events.some(isUncountedGeneration);
   return mayHaveMissedOne ? null : 0;
 }
 
+/** The text the Sound tool gave for a failed call; empty if there is none. */
+function readCallFailure({ error, result }: SoundCall): string {
+  const message = isRecord(error) ? error["message"] : undefined;
+  return typeof message === "string" ? message : readResultTexts(result).join("\n");
+}
+
+/** The text the Codex CLI gave for the failed turn; empty if there is none. */
+function readTurnFailure(events: readonly CodexEvent[]): string {
+  const error = events.find((event) => event.type === "turn.failed")?.["error"];
+  const message = isRecord(error) ? error["message"] : undefined;
+  return typeof message === "string" ? message : "";
+}
+
+/**
+ * `requested` is the call the run was started for, and only if its arguments are
+ * the requested ones: the answer to any other call could repeat what the model of
+ * Codex put into it.
+ */
+function readDetail(
+  events: readonly CodexEvent[],
+  requested: SoundCall | undefined,
+): string | null {
+  const callFailure =
+    requested?.status === "failed" ? readCallFailure(requested) : "";
+  return callFailure || readTurnFailure(events) || null;
+}
+
 function toReport(
-  facts: Pick<AuditReport, "generationCalls" | "taskId" | "recoverable">,
+  facts: Omit<AuditReport, "failure" | "receipt">,
   verdict: Verdict,
 ): AuditReport {
   return typeof verdict === "string"
@@ -337,7 +381,14 @@ export function auditGeneration(
   };
 
   return toReport(
-    { generationCalls: reportCount(facts, snapshot), taskId, recoverable },
+    {
+      generationCalls: reportCount(facts, snapshot),
+      taskId,
+      recoverable,
+      otherToolActivity: facts.events.some(isOtherToolActivity),
+      // A match means that there is only this one generation.
+      detail: readDetail(facts.events, argumentsMatch ? generation : undefined),
+    },
     judge(),
   );
 }
@@ -349,6 +400,7 @@ export function auditGeneration(
 export function auditFetch(facts: CodexRunFacts, taskId: string): AuditReport {
   const snapshot = snapshotGeneration(facts.events);
   const calls = collectSoundCalls(facts.events);
+  const last = calls.get_result.at(-1);
 
   const judge = (): Verdict => {
     const runFailure = findRunFailure(facts);
@@ -361,14 +413,21 @@ export function auditFetch(facts: CodexRunFacts, taskId: string): AuditReport {
     ) {
       return "UNEXPECTED_SOUND_CALL";
     }
-    const last = calls.get_result.at(-1);
     if (last === undefined) return "SOUND_TOOL_NOT_CALLED";
     if (last.status !== "completed") return "GENERATION_FAILED";
     return readReceipt(last.result, taskId) ?? "OUTPUT_MISSING";
   };
 
+  const requested =
+    last !== undefined && asksForTaskOnly(last, taskId) ? last : undefined;
   return toReport(
-    { generationCalls: reportCount(facts, snapshot), taskId, recoverable: true },
+    {
+      generationCalls: reportCount(facts, snapshot),
+      taskId,
+      recoverable: true,
+      otherToolActivity: facts.events.some(isOtherToolActivity),
+      detail: readDetail(facts.events, requested),
+    },
     judge(),
   );
 }

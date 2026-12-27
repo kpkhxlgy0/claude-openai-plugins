@@ -18,13 +18,30 @@ export interface SoundCallEvent {
   /** Undefined when the item does not state its arguments. */
   readonly arguments: unknown;
   readonly result: unknown;
+  readonly error: unknown;
 }
 
 const SOUND_SERVER = "codex_apps";
+/** The script tool that is part of Codex. */
+const SCRIPT_SERVER = "node_repl";
 /** Recorded with a dot; the instruction sheets name the tools with an underscore. */
 const SOUND_TOOL_PREFIX = /^sound[._]/;
 const GENERATION_TOOL = "generate_audio";
 const TASK_ID_LABEL = "Task ID: ";
+
+const AGENT_ITEM_TYPES: ReadonlySet<unknown> = new Set([
+  "collab_tool_call",
+  "sub_agent_activity",
+]);
+
+/** Items to expect in any run. A `tool_call` is a script step; it names no action. */
+const ORDINARY_ITEM_TYPES: ReadonlySet<unknown> = new Set([
+  "agent_message",
+  "reasoning",
+  "todo_list",
+  "error",
+  "tool_call",
+]);
 
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -85,14 +102,14 @@ function readStatus(status: unknown): SoundCallEvent["status"] {
 
 /**
  * Reads an event of a Sound tool call; any other event gives undefined. Only the
- * item decides: an event type this code does not know, or an item without a
- * usable id, must not hide a paid call.
+ * server and the tool of the item decide: an event or item type this code does not
+ * know, or an item without a usable id, must not hide a paid call.
  */
 export function readSoundCall(event: CodexEvent): SoundCallEvent | undefined {
   const item: unknown = event.item;
   if (!isRecord(item)) return undefined;
-  const { id, type, server, tool } = item;
-  if (type !== "mcp_tool_call" || server !== SOUND_SERVER) return undefined;
+  const { id, server, tool } = item;
+  if (server !== SOUND_SERVER) return undefined;
   if (typeof tool !== "string" || !SOUND_TOOL_PREFIX.test(tool)) return undefined;
   return {
     itemId: typeof id === "string" && id !== "" ? id : null,
@@ -101,30 +118,46 @@ export function readSoundCall(event: CodexEvent): SoundCallEvent | undefined {
     status: readStatus(item["status"]),
     arguments: item["arguments"],
     result: item["result"],
+    error: item["error"],
   };
 }
 
 /**
- * Whether an event names the generation tool without being a call that
- * readSoundCall recognizes: the trace of a generation in a spelling that this code
- * does not know.
+ * Whether an event names the generation tool without being a generation call to
+ * readSoundCall: the trace of a generation in a spelling that this code does not
+ * know, which no count includes.
  */
-export function isUnrecognizedGeneration(event: CodexEvent): boolean {
+export function isUncountedGeneration(event: CodexEvent): boolean {
   const item: unknown = event.item;
   if (!isRecord(item)) return false;
   const { tool } = item;
   return (
     typeof tool === "string" &&
     tool.includes(GENERATION_TOOL) &&
-    readSoundCall(event) === undefined
+    readSoundCall(event)?.kind !== "generate"
   );
 }
 
 /** Tool calls made by other agents may not show up as events of their own. */
 export function isAgentActivity(event: CodexEvent): boolean {
   const item: unknown = event.item;
-  if (!isRecord(item)) return false;
-  return item["type"] === "collab_tool_call" || item["type"] === "sub_agent_activity";
+  return isRecord(item) && AGENT_ITEM_TYPES.has(item["type"]);
+}
+
+/**
+ * Whether an event shows Codex doing something that a sound does not need, such as
+ * running a command, changing a file or calling another tool. An item of a type
+ * this code does not know counts, too. Agent activity is left to isAgentActivity.
+ */
+export function isOtherToolActivity(event: CodexEvent): boolean {
+  const item: unknown = event.item;
+  return (
+    isRecord(item) &&
+    !ORDINARY_ITEM_TYPES.has(item["type"]) &&
+    item["server"] !== SCRIPT_SERVER &&
+    readSoundCall(event) === undefined &&
+    !isAgentActivity(event)
+  );
 }
 
 /** The object entries of a tool result's `content`; empty if there is none. */
@@ -135,14 +168,20 @@ export function readResultContent(
   return Array.isArray(content) ? content.filter(isRecord) : [];
 }
 
+/** The texts of a tool result's text entries. */
+export function readResultTexts(result: unknown): string[] {
+  return readResultContent(result).flatMap(({ type, text }) =>
+    type === "text" && typeof text === "string" ? [text] : [],
+  );
+}
+
 /**
  * Every task id a result names on a line of its own ("Task ID: audiogen_..."). A
  * queued generation has more lines in the same text entry.
  */
 export function readTaskIds(result: unknown): ReadonlySet<string> {
   const taskIds = new Set<string>();
-  for (const { type, text } of readResultContent(result)) {
-    if (type !== "text" || typeof text !== "string") continue;
+  for (const text of readResultTexts(result)) {
     for (const line of text.split("\n").map((part) => part.trim())) {
       if (!line.startsWith(TASK_ID_LABEL)) continue;
       const taskId = line.slice(TASK_ID_LABEL.length);

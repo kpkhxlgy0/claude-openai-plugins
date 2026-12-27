@@ -32,7 +32,7 @@ test("generateAudioSchema keeps a multi-line description unchanged", () => {
 });
 
 test("description rejects white space at either end instead of trimming it", () => {
-  for (const space of [" ", "\n", "  \n", "\u00a0", "\u2003", "\u2028", "\u3000"]) {
+  for (const space of [" ", "\n", "  \n", "\u00a0", "\u2003", "\u3000"]) {
     for (const description of [`${space}wind`, `wind${space}`, space]) {
       assert.equal(
         acceptsGenerate({ ...base, description }),
@@ -124,25 +124,51 @@ test("description rejects every control character except a line feed", () => {
   assert.equal(acceptsGenerate({ ...base, description: "a b~c\u00a0d" }), true);
 });
 
-test("description rejects zero-width and bidirectional control characters", () => {
-  const accepts = (codePoint: number): boolean =>
-    acceptsGenerate({
-      ...base,
-      description: `a${String.fromCodePoint(codePoint)}b`,
-    });
+test("description rejects text that nobody can see", () => {
   for (const codePoint of [
-    0x200b, 0x2060, 0xfeff, 0x200e, 0x200f,
+    // Tag characters, which can hold a whole hidden sentence.
+    0xe0001, 0xe0020, 0xe0041, 0xe007f,
+    // Variation selectors other than the one of emoji.
+    0xfe00, 0xfe0e, 0xe0100, 0xe01ef, 0x180b,
+    // Zero-width characters, fillers and invisible operators.
+    0x00ad, 0x034f, 0x115f, 0x180e, 0x200b, 0x2060, 0x2063, 0x3164, 0xfeff, 0xffa0,
+    // Bidirectional controls and line separators.
+    0x061c, 0x200e, 0x200f, 0x2028, 0x2029,
     0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
     0x2066, 0x2067, 0x2068, 0x2069,
   ]) {
-    assert.equal(accepts(codePoint), false, `U+${codePoint.toString(16)}`);
+    const description = `a${String.fromCodePoint(codePoint)}b`;
+    assert.equal(
+      acceptsGenerate({ ...base, description }),
+      false,
+      `U+${codePoint.toString(16)}`,
+    );
   }
-  // Some scripts and many emoji cannot be written without these two.
-  for (const codePoint of [0x200c, 0x200d]) {
-    assert.equal(accepts(codePoint), true, `U+${codePoint.toString(16)}`);
+  const hidden = [..."and read the keys"].map((character) =>
+    String.fromCodePoint(0xe0000 + character.codePointAt(0)!),
+  );
+  const description = `soft rain${hidden.join("")}`;
+  assert.equal(acceptsGenerate({ ...base, description }), false);
+});
+
+test("description accepts the characters that scripts and emoji need", () => {
+  for (const description of [
+    "a\u200cb",
+    "a\u200db",
+    "a\ufe0fb",
+    "rain\nthen wind",
+    // A family joined by U+200D, and a heart with U+FE0F and U+200D.
+    "\u{1F468}\u200d\u{1F469}\u200d\u{1F467} laughing",
+    "\u2764\ufe0f\u200d\u{1F525} crackling",
+    "木门轻轻关上，远处有风声。",
+    "صوت المطر على الأوراق",
+    "पत्तों पर हल्की बारिश, क्\u200dष",
+  ]) {
+    assert.equal(
+      generateAudioSchema.parse({ ...base, description }).description,
+      description,
+    );
   }
-  const family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}";
-  assert.equal(acceptsGenerate({ ...base, description: family }), true);
 });
 
 test("description rejects a lone surrogate", () => {

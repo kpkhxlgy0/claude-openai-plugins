@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   isAgentActivity,
   isDamagedEventLine,
+  isOtherToolActivity,
   parseEventLine,
   readSoundCall,
   readTaskId,
@@ -177,7 +178,7 @@ test("readSoundCall counts every other sound tool as other", () => {
   }
 });
 
-test("readSoundCall ignores tools of other servers and other item types", () => {
+test("readSoundCall ignores tools of other servers and other tools", () => {
   const tool = "sound.generate_audio";
   const otherServer = soundCall({
     id: "item_1",
@@ -189,9 +190,6 @@ test("readSoundCall ignores tools of other servers and other item types", () => 
 
   const otherTool = soundCall({ id: "item_1", tool: "drive.search", phase: "started" });
   assert.equal(readSoundCall(parsed(otherTool)), undefined);
-
-  const item = { id: "item_1", type: "tool_call", server: "codex_apps", tool };
-  assert.equal(readSoundCall({ type: "item.started", item }), undefined);
 });
 
 const SOUND_ITEM = {
@@ -217,6 +215,21 @@ test("readSoundCall reads a Sound item under any event type", () => {
     assert.equal(call.itemId, "item_1", type);
   }
   assert.equal(readSoundCall({ type: "item.started" }), undefined);
+});
+
+test("readSoundCall reads a Sound item of any item type", () => {
+  const expected = readSoundCall({ type: "item.completed", item: SOUND_ITEM });
+  assert.equal(expected?.kind, "generate");
+  const { type: _type, ...withoutType } = SOUND_ITEM;
+  for (const item of [
+    withoutType,
+    { ...SOUND_ITEM, type: "app_tool_call" },
+    { ...SOUND_ITEM, type: "tool_call" },
+    { ...SOUND_ITEM, type: 7 },
+  ]) {
+    const call = readSoundCall({ type: "item.completed", item });
+    assert.deepEqual(call, expected, JSON.stringify(item));
+  }
 });
 
 test("readSoundCall keeps a Sound call that has no usable id", () => {
@@ -261,6 +274,48 @@ test("isAgentActivity recognizes collaboration and sub-agent items only", () => 
   for (const name of ["generate", "fetch"] as const) {
     const events = loadFixtureLines(name).map(parsed);
     assert.equal(events.some(isAgentActivity), false, name);
+  }
+});
+
+test("isOtherToolActivity recognizes every item that Codex does not need for a sound", () => {
+  const onServer = (server: string, tool: string): Record<string, unknown> => ({
+    type: "mcp_tool_call",
+    server,
+    tool,
+  });
+  const cases: Array<[item: Record<string, unknown>, expected: boolean]> = [
+    [{ type: "command_execution", command: "ls" }, true],
+    [{ type: "file_change" }, true],
+    [{ type: "web_search", query: "x" }, true],
+    [onServer("files", "read"), true],
+    [onServer("files", "sound.generate_audio"), true],
+    [onServer("codex_apps", "drive.search"), true],
+    [{ type: "something_new" }, true],
+    [{}, true],
+    [{ type: 7 }, true],
+
+    [{ type: "agent_message", text: "x" }, false],
+    [{ type: "reasoning" }, false],
+    [{ type: "todo_list" }, false],
+    [{ type: "error", message: "x" }, false],
+    [{ type: "tool_call", tool: "exec" }, false],
+    [onServer("node_repl", "js"), false],
+    [onServer("codex_apps", "sound.generate_audio"), false],
+    [onServer("codex_apps", "sound_extend_audio"), false],
+    // Agents fail the run anyway.
+    [{ type: "collab_tool_call" }, false],
+    [{ type: "sub_agent_activity" }, false],
+  ];
+  for (const [item, expected] of cases) {
+    for (const type of ["item.started", "item.completed", "surprise"]) {
+      const event = { type, item: { id: "item_1", ...item } };
+      assert.equal(isOtherToolActivity(event), expected, JSON.stringify(event));
+    }
+  }
+  assert.equal(isOtherToolActivity({ type: "turn.completed" }), false);
+  for (const name of ["generate", "fetch"] as const) {
+    const events = loadFixtureLines(name).map(parsed);
+    assert.equal(events.some(isOtherToolActivity), false, name);
   }
 });
 

@@ -23893,9 +23893,21 @@ import { setTimeout as delay } from "node:timers/promises";
 
 // src/gpt-audio/codex/events.ts
 var SOUND_SERVER = "codex_apps";
+var SCRIPT_SERVER = "node_repl";
 var SOUND_TOOL_PREFIX = /^sound[._]/;
 var GENERATION_TOOL = "generate_audio";
 var TASK_ID_LABEL = "Task ID: ";
+var AGENT_ITEM_TYPES = /* @__PURE__ */ new Set([
+  "collab_tool_call",
+  "sub_agent_activity"
+]);
+var ORDINARY_ITEM_TYPES = /* @__PURE__ */ new Set([
+  "agent_message",
+  "reasoning",
+  "todo_list",
+  "error",
+  "tool_call"
+]);
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -23942,8 +23954,8 @@ function readStatus(status) {
 function readSoundCall(event) {
   const item = event.item;
   if (!isRecord(item)) return void 0;
-  const { id, type, server, tool } = item;
-  if (type !== "mcp_tool_call" || server !== SOUND_SERVER) return void 0;
+  const { id, server, tool } = item;
+  if (server !== SOUND_SERVER) return void 0;
   if (typeof tool !== "string" || !SOUND_TOOL_PREFIX.test(tool)) return void 0;
   return {
     itemId: typeof id === "string" && id !== "" ? id : null,
@@ -23951,28 +23963,36 @@ function readSoundCall(event) {
     phase: readPhase(event.type),
     status: readStatus(item["status"]),
     arguments: item["arguments"],
-    result: item["result"]
+    result: item["result"],
+    error: item["error"]
   };
 }
-function isUnrecognizedGeneration(event) {
+function isUncountedGeneration(event) {
   const item = event.item;
   if (!isRecord(item)) return false;
   const { tool } = item;
-  return typeof tool === "string" && tool.includes(GENERATION_TOOL) && readSoundCall(event) === void 0;
+  return typeof tool === "string" && tool.includes(GENERATION_TOOL) && readSoundCall(event)?.kind !== "generate";
 }
 function isAgentActivity(event) {
   const item = event.item;
-  if (!isRecord(item)) return false;
-  return item["type"] === "collab_tool_call" || item["type"] === "sub_agent_activity";
+  return isRecord(item) && AGENT_ITEM_TYPES.has(item["type"]);
+}
+function isOtherToolActivity(event) {
+  const item = event.item;
+  return isRecord(item) && !ORDINARY_ITEM_TYPES.has(item["type"]) && item["server"] !== SCRIPT_SERVER && readSoundCall(event) === void 0 && !isAgentActivity(event);
 }
 function readResultContent(result) {
   const content = isRecord(result) ? result["content"] : void 0;
   return Array.isArray(content) ? content.filter(isRecord) : [];
 }
+function readResultTexts(result) {
+  return readResultContent(result).flatMap(
+    ({ type, text }) => type === "text" && typeof text === "string" ? [text] : []
+  );
+}
 function readTaskIds(result) {
   const taskIds = /* @__PURE__ */ new Set();
-  for (const { type, text } of readResultContent(result)) {
-    if (type !== "text" || typeof text !== "string") continue;
+  for (const text of readResultTexts(result)) {
     for (const line of text.split("\n").map((part) => part.trim())) {
       if (!line.startsWith(TASK_ID_LABEL)) continue;
       const taskId = line.slice(TASK_ID_LABEL.length);
@@ -24059,6 +24079,12 @@ var MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 var MAX_QUICK_OUTPUT_BYTES = 64 * 1024;
 var END_WAIT_MS = 5e3;
 var TASKKILL_LIMIT_MS = 6e4;
+var IGNORE_PROJECT_DOCS = [
+  "-c",
+  "project_root_markers=[]",
+  "-c",
+  "project_doc_max_bytes=0"
+];
 function codexExecArguments(workDir, lastMessagePath) {
   return [
     "exec",
@@ -24070,6 +24096,7 @@ function codexExecArguments(workDir, lastMessagePath) {
     "--color",
     "never",
     "--json",
+    ...IGNORE_PROJECT_DOCS,
     "-C",
     workDir,
     "-o",
@@ -24145,7 +24172,8 @@ function startTreeKill(pid, platform) {
     return FINISHED_KILL;
   }
   const systemRoot = readSystemVariable(process.env, "SystemRoot");
-  const taskkill = systemRoot === void 0 ? "taskkill.exe" : path5.join(systemRoot, "System32", "taskkill.exe");
+  if (systemRoot === void 0) return FINISHED_KILL;
+  const taskkill = path5.join(systemRoot, "System32", "taskkill.exe");
   let killer;
   try {
     killer = spawn(taskkill, ["/pid", String(pid), "/T", "/F"], {
@@ -24348,8 +24376,10 @@ async function runCodexQuick(command, args, env, timeoutMs) {
 }
 
 // src/gpt-audio/codex/inspect.ts
+var MAX_VERSION_LENGTH = 32;
 function parseCodexVersion(output) {
-  return /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/.exec(output)?.[1] ?? null;
+  const version2 = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/.exec(output)?.[1];
+  return version2 !== void 0 && version2.length <= MAX_VERSION_LENGTH ? version2 : null;
 }
 function parseLoginStatus(result) {
   if (result.timedOut) return "unknown";
@@ -33209,20 +33239,22 @@ var STEPS_PER_SECOND = Math.round(1 / SECONDS_STEP);
 var SECONDS_STEP_TOLERANCE = 1e-9;
 var OUTPUT_PATH_MAX = 1024;
 var WORKSPACE_ROOT_MAX = 4096;
-var FORBIDDEN_CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
 var OUTER_WHITE_SPACE = /^\s|\s$/;
-var FORBIDDEN_INVISIBLE = /[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
+var INVISIBLE = new RegExp("(?![\\u200c\\u200d\\ufe0f])\\p{Default_Ignorable_Code_Point}", "u");
+function hasInvisibleText(value) {
+  return INVISIBLE.test(value) || [...value].some(
+    (character) => character !== "\n" && isUnsafeTextCharacter(character)
+  );
+}
 var LONE_SURROGATE = new RegExp("\\p{Surrogate}", "u");
 var descriptionSchema = external_exports.string().min(1).refine((value) => [...value].length <= DESCRIPTION_MAX_CODE_POINTS, {
   error: `description must have at most ${DESCRIPTION_MAX_CODE_POINTS} characters`
 }).refine((value) => !LONE_SURROGATE.test(value), {
   error: "description must be well-formed Unicode"
-}).refine((value) => !FORBIDDEN_CONTROL.test(value), {
-  error: "description must not contain control characters other than line feeds"
 }).refine((value) => !OUTER_WHITE_SPACE.test(value), {
   error: "description must have no white space at either end"
-}).refine((value) => !FORBIDDEN_INVISIBLE.test(value), {
-  error: "description must have no zero-width or bidirectional control characters"
+}).refine((value) => !hasInvisibleText(value), {
+  error: "description must have no invisible or control characters other than line feeds"
 });
 function isWholeSteps(seconds) {
   const steps = seconds * STEPS_PER_SECOND;
@@ -33263,6 +33295,7 @@ function addEvent(group, event) {
 }
 function summarizeGroup({ kind, events, uses, open: open4 }) {
   const completed = events.filter((event) => event.phase === "completed").at(-1);
+  const last = completed ?? events.at(-1);
   return {
     kind,
     hasId: events.every((event) => event.itemId !== null),
@@ -33271,7 +33304,8 @@ function summarizeGroup({ kind, events, uses, open: open4 }) {
     arguments: events.map((event) => event.arguments).filter((args) => args !== void 0),
     // A use without a completed event is still running, whatever it says.
     status: open4 ? "in_progress" : completed?.status ?? "in_progress",
-    result: (completed ?? events.at(-1))?.result
+    result: last?.result,
+    error: last?.error
   };
 }
 function collectSoundCalls(events) {
@@ -33349,7 +33383,8 @@ function findRunFailure({ events, exit, damagedLines }) {
   if (exit.kind === "output_limit" || exit.code !== 0 || damagedLines > 0 || events.some((event) => event.type === "turn.failed") || !events.some((event) => event.type === "turn.completed")) {
     return "CODEX_FAILED";
   }
-  return events.some(isAgentActivity) ? "UNEXPECTED_AGENT_ACTIVITY" : null;
+  if (events.some(isAgentActivity)) return "UNEXPECTED_AGENT_ACTIVITY";
+  return events.some(isUncountedGeneration) ? "GENERATION_COUNT_MISMATCH" : null;
 }
 function asksForTask(call, taskId) {
   return argumentsSatisfy(
@@ -33365,8 +33400,21 @@ function asksForTaskOnly(call, taskId) {
 }
 function reportCount({ events, exit, damagedLines }, { generationCalls }) {
   if (generationCalls > 0) return generationCalls;
-  const mayHaveMissedOne = events.length === 0 || exit.kind === "output_limit" || damagedLines > 0 || events.some(isAgentActivity) || events.some(isUnrecognizedGeneration);
+  const mayHaveMissedOne = events.length === 0 || exit.kind === "output_limit" || damagedLines > 0 || events.some(isAgentActivity) || events.some(isUncountedGeneration);
   return mayHaveMissedOne ? null : 0;
+}
+function readCallFailure({ error: error51, result }) {
+  const message = isRecord(error51) ? error51["message"] : void 0;
+  return typeof message === "string" ? message : readResultTexts(result).join("\n");
+}
+function readTurnFailure(events) {
+  const error51 = events.find((event) => event.type === "turn.failed")?.["error"];
+  const message = isRecord(error51) ? error51["message"] : void 0;
+  return typeof message === "string" ? message : "";
+}
+function readDetail(events, requested) {
+  const callFailure = requested?.status === "failed" ? readCallFailure(requested) : "";
+  return callFailure || readTurnFailure(events) || null;
 }
 function toReport(facts, verdict) {
   return typeof verdict === "string" ? { ...facts, failure: verdict, receipt: null } : { ...facts, failure: null, receipt: verdict };
@@ -33391,13 +33439,21 @@ function auditGeneration(facts, expected) {
     return readReceipt(result, taskId) ?? "OUTPUT_MISSING";
   };
   return toReport(
-    { generationCalls: reportCount(facts, snapshot), taskId, recoverable },
+    {
+      generationCalls: reportCount(facts, snapshot),
+      taskId,
+      recoverable,
+      otherToolActivity: facts.events.some(isOtherToolActivity),
+      // A match means that there is only this one generation.
+      detail: readDetail(facts.events, argumentsMatch ? generation : void 0)
+    },
     judge()
   );
 }
 function auditFetch(facts, taskId) {
   const snapshot = snapshotGeneration(facts.events);
   const calls = collectSoundCalls(facts.events);
+  const last = calls.get_result.at(-1);
   const judge = () => {
     const runFailure = findRunFailure(facts);
     if (runFailure !== null) return runFailure;
@@ -33405,13 +33461,19 @@ function auditFetch(facts, taskId) {
     if (hasCallWithoutId(calls) || calls.other.length > 0 || calls.get_result.some((call) => !asksForTaskOnly(call, taskId))) {
       return "UNEXPECTED_SOUND_CALL";
     }
-    const last = calls.get_result.at(-1);
     if (last === void 0) return "SOUND_TOOL_NOT_CALLED";
     if (last.status !== "completed") return "GENERATION_FAILED";
     return readReceipt(last.result, taskId) ?? "OUTPUT_MISSING";
   };
+  const requested = last !== void 0 && asksForTaskOnly(last, taskId) ? last : void 0;
   return toReport(
-    { generationCalls: reportCount(facts, snapshot), taskId, recoverable: true },
+    {
+      generationCalls: reportCount(facts, snapshot),
+      taskId,
+      recoverable: true,
+      otherToolActivity: facts.events.some(isOtherToolActivity),
+      detail: readDetail(facts.events, requested)
+    },
     judge()
   );
 }

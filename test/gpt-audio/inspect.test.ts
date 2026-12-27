@@ -39,6 +39,15 @@ test("parseCodexVersion takes the first version number", () => {
   }
 });
 
+test("parseCodexVersion takes nothing longer than 32 characters for a version", () => {
+  const longest = `0.180.0-${"a".repeat(24)}`;
+  assert.equal(longest.length, 32);
+  assert.equal(parseCodexVersion(`codex-cli ${longest}\n`), longest);
+  // Not cut to a part that would look like a version, either.
+  assert.equal(parseCodexVersion(`codex-cli ${longest}a\n`), null);
+  assert.equal(parseCodexVersion(`codex-cli ${"1".repeat(30)}.2.3\n`), null);
+});
+
 test("parseLoginStatus reads both streams and trusts only a finished command", () => {
   const finished: QuickResult = {
     exitCode: 0,

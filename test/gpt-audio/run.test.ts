@@ -189,6 +189,10 @@ test("codexExecArguments is the fixed argument list", () => {
     "--color",
     "never",
     "--json",
+    "-c",
+    "project_root_markers=[]",
+    "-c",
+    "project_doc_max_bytes=0",
     "-C",
     "W",
     "-o",
@@ -761,6 +765,26 @@ test("a kill command that fails still leaves no Codex behind", { skip: taskkillS
       assert.deepEqual(result.exit, { kind: "timeout" });
       assert.deepEqual(result.events, EVENTS);
     });
+  });
+});
+
+test("without a system directory, no kill command is searched for", { skip: taskkillSkipReason }, async () => {
+  await withFakeCodex(HANGING_ALONE, async (fake) => {
+    const systemRoot = process.env["SystemRoot"];
+    assert.ok(systemRoot !== undefined);
+    // Windows does not distinguish the case of these names, so none is left.
+    delete process.env["SystemRoot"];
+    try {
+      await withTaskkillReplaced("process.exitCode = 1", [], async (started) => {
+        const result = await fake.exec({ timeoutMs: 1_000 });
+        await fake.assertEnded();
+        assert.equal(started.length, 0);
+        assert.deepEqual(result.exit, { kind: "timeout" });
+        assert.deepEqual(result.events, EVENTS);
+      });
+    } finally {
+      process.env["SystemRoot"] = systemRoot;
+    }
   });
 });
 

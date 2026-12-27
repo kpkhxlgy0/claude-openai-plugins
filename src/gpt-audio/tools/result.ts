@@ -105,7 +105,7 @@ export function buildFailureOutput(parts: {
   generationCalls: number | null;
   taskId: string | null;
   recoverable: boolean;
-  /** As Codex wrote it; it is cleaned here. */
+  /** The `detail` of the audit report; it is cleaned here. */
   codexMessage?: string | null;
 }): AudioFailureOutput {
   const { code, message } = toErrorResult(parts.error);
@@ -137,7 +137,7 @@ function escapeUnsafeCharacter(character: string): string {
 }
 
 /**
- * Makes the last message of Codex fit to be shown: no links, no invisible or
+ * Makes the `detail` of an audit report fit to be shown: no links, no invisible or
  * control characters, at most 1000 characters before escaping. Null if nothing
  * is left. The result is still untrusted text.
  */
