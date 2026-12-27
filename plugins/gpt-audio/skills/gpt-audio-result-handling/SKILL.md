@@ -24,7 +24,7 @@ Pass on every warning by its name and explain it. If the call succeeded, the fil
 - `DURATION_MISMATCH`: the actual length differs from the requested one by more than 0.05 seconds. Report `duration_seconds` and `requested_seconds`.
 - `TEMP_CLEANUP_PENDING`: a temporary file or directory could not be removed yet.
 - `CODEX_VERSION_UNTESTED`: the installed Codex CLI is not the version that the plugin was developed against. After a success, it can also mean that the version could not be read. After a failure, the version may be the cause; say so, but do not claim it.
-- `OTHER_TOOL_ACTIVITY`: Codex also used tools other than Sound during the run. The plugin cannot say which, or what they did. A saved file is still the requested sound.
+- `OTHER_TOOL_ACTIVITY`: Codex also used tools other than Sound during the run, or reported a step that the server does not know. The plugin cannot say which, or what they did. A saved file is still the requested sound.
 
 A warning is not permission to retry. The absence of a warning does not prove that Codex did nothing else.
 

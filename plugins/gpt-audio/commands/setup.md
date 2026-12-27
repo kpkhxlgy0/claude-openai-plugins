@@ -25,7 +25,7 @@ Then tell the user what to do, if anything:
 - `journal_readable` is false: the record of the last runs could not be read, so `recent_runs` is empty whether or not something ran. Say that nobody can conclude from it that nothing was charged. The plugin's README says where the record is kept.
 - A run in `recent_runs` has `generation_calls` null or unknown: say that the number is unknown, not zero. The run may still be going.
 - A run in `recent_runs` failed or was cancelled: a `generation_calls` of `0` means only that no generation was seen. Do not say that nothing was charged.
-- A run in `recent_runs` has `recoverable` true: a paid sound may not have been saved. As soon as a run has saved it, also a later one, this value is false. Say that the sound may still be fetched without a new generation if the user asks for it. Fetching starts one Codex run, which counts toward Codex usage; whether it counts toward the Sound allowance is not visible. Do not fetch it as part of this check.
+- A run in `recent_runs` has `recoverable` true: a generation was probably paid for, but its sound may not have been saved. As soon as a run has saved it, also a later one, this value is false. Say that the sound may still be fetched without a new generation if the user asks for it. Fetching starts one Codex run, which counts toward Codex usage; whether it counts toward the Sound allowance is not visible. Do not fetch it as part of this check.
 
 After an option was changed or Codex was installed, tell the user to restart Claude Desktop or start a new Desktop Local session. A new sign-in is seen without that.
 

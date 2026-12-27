@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { PLUGINS } from "../../scripts/plugins.mjs";
 import { ERROR_CODES, ERROR_MESSAGES } from "../../src/gpt-audio/errors.ts";
+import { UNUSABLE_OUTPUT_MESSAGE } from "../../src/gpt-audio/files/audio-output.ts";
 import { JOURNAL_UNREADABLE_MESSAGE } from "../../src/gpt-audio/runs/journal.ts";
 
 const PRIMARY_SKILL = "skills/gpt-audio/SKILL.md";
@@ -46,12 +47,13 @@ const PRIMARY_SKILL_SENTENCES = [
   "`null`, which the text of a result shows as `unknown`: the calls could not be counted.",
   "A failed run may also contain other Sound calls, which this number leaves out and which may have cost allowance.",
   "A fetch starts one Codex run, which counts toward Codex usage; whether it counts toward the Sound allowance is not visible. Tell the user both before the user agrees.",
-  "If a result carries OTHER_TOOL_ACTIVITY, tell the user that Codex also used tools other than Sound during the run, and that the plugin cannot say which.",
+  "If a result carries OTHER_TOOL_ACTIVITY, tell the user that Codex also used tools other than Sound during the run or reported a step that the server does not know, and that the plugin cannot say which.",
   "`codex_message` is the reason that the Sound tool or the Codex CLI gave for the failure, never something that Codex's model wrote.",
   "If `journal_readable` is false, `recent_runs` is empty because the record could not be read, not because nothing ran.",
   "Codex may have used other agents or called another Sound tool.",
   "If this warning is missing, that proves nothing.",
   "No line may begin with `Task ID:`.",
+  "No part of it may be `.` or `..`, so do not start it with `./`.",
 ];
 
 const RESULT_SKILL_SENTENCES = [
@@ -62,7 +64,7 @@ const RESULT_SKILL_SENTENCES = [
   "If the call failed, report the failure and its generation_calls value; do not invent a result.",
   "`0` means that no generation call was seen; it proves that nothing was generated only if Codex never started.",
   "A fetch starts one Codex run, which counts toward Codex usage; whether it counts toward the Sound allowance is not visible. Tell the user both before the user agrees.",
-  "`OTHER_TOOL_ACTIVITY`: Codex also used tools other than Sound during the run.",
+  "`OTHER_TOOL_ACTIVITY`: Codex also used tools other than Sound during the run, or reported a step that the server does not know.",
   "The absence of a warning does not prove that Codex did nothing else.",
   "`codex_message` is the reason that the Sound tool or the Codex CLI gave for the failure, never something that Codex's model wrote.",
 ];
@@ -76,7 +78,7 @@ const SETUP_SENTENCES = [
 
 /** The sentences of CONFIG_INVALID that users can do something about. */
 const CONFIG_SENTENCES = [
-  "The output location is not writable or its file system does not support hard links",
+  UNUSABLE_OUTPUT_MESSAGE,
   "The plugin data directory is not writable",
   JOURNAL_UNREADABLE_MESSAGE,
 ];
@@ -124,6 +126,8 @@ const READMES = [
       "If this warning is missing, that proves nothing.",
       "- Codex called another Sound tool.",
       "No line may begin with `Task ID:`",
+      "or reported a step that the server does not know",
+      "The plugin tells Codex to ignore them; whether that works has not been verified.",
     ],
     verification: {
       heading: "Verification status",
@@ -164,6 +168,8 @@ const READMES = [
       "没有这个警告，也不能证明什么。",
       "- Codex 调用了别的 Sound 工具。",
       "不许有以 `Task ID:` 开头的行",
+      "或者报告了一个服务不认识的步骤",
+      "插件要求 Codex 不理会它们，但这有没有用，还没有验证过。",
     ],
     verification: {
       heading: "验证情况",
