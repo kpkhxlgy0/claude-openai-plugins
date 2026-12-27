@@ -78,13 +78,15 @@ test("the third-party notices list exactly the packages in the bundle", async ()
 
 test("the third-party notices hold the licence text of each package", async () => {
   const sections = (await readNotices()).split(/^## /m);
-  for (const { name, texts } of await readBundledPackages()) {
-    const section = sections.find((text) => text.startsWith(`${name} `));
-    assert.ok(section !== undefined, `${name} has no section`);
+  for (const { name, version, texts } of await readBundledPackages()) {
+    // The bundle may hold two versions of a package.
+    const title = `${name} ${version}`;
+    const section = sections.find((text) => text.startsWith(`${title} `));
+    assert.ok(section !== undefined, `${title} has no section`);
     for (const text of texts) {
       assert.ok(
         section.includes(normalize(text)),
-        `the section of ${name} must contain its licence text`,
+        `the section of ${title} must contain its licence text`,
       );
     }
   }

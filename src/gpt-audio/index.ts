@@ -16,11 +16,19 @@ const END_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 const logger = createSafeLogger();
 
+/** Node itself would print the error, and its message or its cause may hold paths. */
+function onUncaughtError(): void {
+  logger.log("server_error", { code: "INTERNAL_ERROR" });
+  process.exit(1);
+}
+
 async function main(): Promise<void> {
   // Before anything is logged: unhandled, a failed write would end this process.
   process.stderr.on("error", () => {
     // Nobody reads the log, which is no reason to stop.
   });
+  process.on("uncaughtException", onUncaughtError);
+  process.on("unhandledRejection", onUncaughtError);
 
   const config = loadEnvironment(process.env);
   for (const _setting of config.invalid) {

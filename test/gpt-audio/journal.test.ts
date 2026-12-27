@@ -13,10 +13,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { inspect } from "node:util";
+import type { GenerationSnapshot } from "../../src/gpt-audio/codex/audit.ts";
 import { AppError } from "../../src/gpt-audio/errors.ts";
 import {
   RunJournal,
-  type GenerationSnapshotEntry,
   type RunEnd,
   type RunStart,
 } from "../../src/gpt-audio/runs/journal.ts";
@@ -38,14 +38,14 @@ const GENERATE: RunStart = {
 };
 
 /** One generation call, as requested, whose audio can be fetched again. */
-const FETCHABLE: GenerationSnapshotEntry = {
+const FETCHABLE: GenerationSnapshot = {
   generationCalls: 1,
   argumentsMatch: true,
   taskId: TASK_ID,
   recoverable: true,
 };
 
-const TWO_CALLS: GenerationSnapshotEntry = {
+const TWO_CALLS: GenerationSnapshot = {
   generationCalls: 2,
   argumentsMatch: false,
   taskId: null,
@@ -366,7 +366,7 @@ test("an interrupted fetch still names its task as fetchable", async (t) => {
   const cases: Array<{
     name: string;
     start: RunStart;
-    snapshot?: GenerationSnapshotEntry;
+    snapshot?: GenerationSnapshot;
     calls: number | null;
     taskId: string | null;
   }> = [
@@ -420,7 +420,7 @@ test("the last snapshot of a run replaces the earlier ones", async () => {
   await withTempDirectory(async (directory) => {
     const journal = makeJournal(directory);
     const run = await journal.start(GENERATE);
-    const states: Array<[GenerationSnapshotEntry, boolean]> = [
+    const states: Array<[GenerationSnapshot, boolean]> = [
       [{ ...FETCHABLE, taskId: null, recoverable: false }, false],
       [FETCHABLE, true],
       [TWO_CALLS, false],
@@ -474,7 +474,7 @@ test("an end alone shows that a run can be fetched", async (t) => {
   const cases: Array<{
     name: string;
     start?: RunStart;
-    snapshot?: GenerationSnapshotEntry;
+    snapshot?: GenerationSnapshot;
     end: RunEnd;
     expected: typeof paid | undefined;
   }> = [
@@ -554,7 +554,7 @@ test("a run that does not meet every condition cannot be fetched", async (t) => 
   interface Case {
     readonly start?: RunStart;
     /** Null for a run without any snapshot. */
-    readonly snapshot?: GenerationSnapshotEntry | null;
+    readonly snapshot?: GenerationSnapshot | null;
     readonly end?: RunEnd;
   }
   const cases: Record<string, Case> = {

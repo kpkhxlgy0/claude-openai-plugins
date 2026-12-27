@@ -25011,6 +25011,7 @@ import {
   writeFile
 } from "node:fs/promises";
 import path8 from "node:path";
+var JOURNAL_UNREADABLE_MESSAGE = "The run journal could not be read";
 var FILE_NAME = "runs.jsonl";
 var DEFAULT_MAX_RUNS = 200;
 var MAX_RECENT = 50;
@@ -25301,7 +25302,7 @@ var RunJournal = class {
       if (error51.code === "ENOENT") {
         return { lines: [], size: 0 };
       }
-      throw new AppError2("CONFIG_INVALID", "The run journal could not be read");
+      throw new AppError2("CONFIG_INVALID", JOURNAL_UNREADABLE_MESSAGE);
     }
   }
   /**
@@ -34142,7 +34143,7 @@ async function fetchAudioResult(input, context, call = {}) {
   } catch {
     signal?.throwIfAborted();
     return refuse(
-      new AppError2("CONFIG_INVALID", "The run journal could not be read"),
+      new AppError2("CONFIG_INVALID", JOURNAL_UNREADABLE_MESSAGE),
       true
     );
   }
@@ -34607,6 +34608,7 @@ function createAudioServer(dependencies) {
         rootCount: context.roots.list().length
       });
     } catch (error51) {
+      await context.roots.replace([]);
       logger2.log("server_error", {
         phase: "roots",
         code: toErrorResult2(error51).code
@@ -34715,9 +34717,15 @@ var SERVER_VERSION = "0.1.0";
 var SHUTDOWN_LIMIT_MS = 1e4;
 var END_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 var logger = createSafeLogger();
+function onUncaughtError() {
+  logger.log("server_error", { code: "INTERNAL_ERROR" });
+  process.exit(1);
+}
 async function main() {
   process.stderr.on("error", () => {
   });
+  process.on("uncaughtException", onUncaughtError);
+  process.on("unhandledRejection", onUncaughtError);
   const config2 = loadEnvironment(process.env);
   for (const _setting of config2.invalid) {
     logger.log("server_error", { phase: "startup", code: "CONFIG_INVALID" });

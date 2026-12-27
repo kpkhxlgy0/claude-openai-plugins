@@ -1,7 +1,7 @@
 import { auditFetch } from "../codex/audit.ts";
 import { buildFetchPrompt } from "../codex/prompts.ts";
 import { AppError, audioError } from "../errors.ts";
-import type { RunJournal } from "../runs/journal.ts";
+import { JOURNAL_UNREADABLE_MESSAGE, type RunJournal } from "../runs/journal.ts";
 import type { FetchAudioResultInput } from "../schemas.ts";
 import { runJob } from "./job.ts";
 import { buildFailureOutput, type AudioToolOutput } from "./result.ts";
@@ -34,7 +34,7 @@ export async function fetchAudioResult(
     signal?.throwIfAborted();
     // This says nothing about the task, and trying again later needs no generation.
     return refuse(
-      new AppError("CONFIG_INVALID", "The run journal could not be read"),
+      new AppError("CONFIG_INVALID", JOURNAL_UNREADABLE_MESSAGE),
       true,
     );
   }

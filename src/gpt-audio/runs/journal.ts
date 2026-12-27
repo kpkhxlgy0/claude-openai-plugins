@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import type { GenerationSnapshot } from "../codex/audit.ts";
 import { AppError, ERROR_CODES, type ErrorCode } from "../errors.ts";
 import { TASK_ID_PATTERN } from "../limits.ts";
 
@@ -36,14 +37,6 @@ export interface RunStart {
   taskId?: string;
 }
 
-/** What the event audit says about a run so far. */
-export interface GenerationSnapshotEntry {
-  readonly generationCalls: number;
-  readonly argumentsMatch: boolean;
-  readonly taskId: string | null;
-  readonly recoverable: boolean;
-}
-
 export interface RunEnd {
   outcome: Exclude<RunOutcome, "unknown">;
   generationCalls: number | null;
@@ -60,6 +53,8 @@ export interface RunJournalOptions {
   now?: () => Date;
   randomId?: () => string;
 }
+
+export const JOURNAL_UNREADABLE_MESSAGE = "The run journal could not be read";
 
 const FILE_NAME = "runs.jsonl";
 const DEFAULT_MAX_RUNS = 200;
@@ -332,7 +327,7 @@ export class RunJournal {
   /** Records what the audit says by now. The last snapshot of a run is the truth. */
   generationSnapshot(
     runId: string,
-    snapshot: GenerationSnapshotEntry,
+    snapshot: GenerationSnapshot,
   ): Promise<void> {
     const record: GenerationRecord = {
       v: 1,
@@ -444,7 +439,7 @@ export class RunJournal {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         return { lines: [], size: 0 };
       }
-      throw new AppError("CONFIG_INVALID", "The run journal could not be read");
+      throw new AppError("CONFIG_INVALID", JOURNAL_UNREADABLE_MESSAGE);
     }
   }
 

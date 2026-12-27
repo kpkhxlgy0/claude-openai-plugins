@@ -968,6 +968,75 @@ test("the roots of the client join that of the environment", async () => {
   );
 });
 
+test("a root that is withdrawn does not stay approved because another one vanishes", async () => {
+  let published: readonly string[] = [];
+  let vanishing: string | undefined;
+  let lookups = 0;
+  const { stat } = fsPromises;
+  // Between the check of the roots and their approval.
+  const mocked = mock.method(fsPromises, "stat", async (file: string) => {
+    if (file === vanishing && (lookups += 1) > 1) {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    }
+    return stat(file);
+  });
+  syncBuiltinESMExports();
+  try {
+    await withSession(
+      {},
+      async (session) => {
+        const { call, client, context, logs, workspace } = session;
+        const other = path.join(path.dirname(workspace), "other");
+        await mkdir(other);
+        const publish = async (roots: string[], event: string): Promise<void> => {
+          published = roots.map((root) => pathToFileURL(root).href);
+          const count = (): number =>
+            logs.filter((line) => line.includes(`"${event}"`)).length;
+          const before = count();
+          await client.sendRootsListChanged();
+          await waitFor(() => count() > before, "the roots were not read again");
+        };
+        const readRoots = async (): Promise<string[]> =>
+          statusOf(await call("get_status")).workspace_roots;
+
+        await publish([workspace, other], "roots_sync");
+        assert.deepEqual(await readRoots(), [workspace, other]);
+
+        vanishing = other;
+        await publish([other], "server_error");
+        assert.equal(lookups, 2);
+        assert.ok(
+          logs.includes(
+            '{"event":"server_error","code":"CONFIG_INVALID","phase":"roots"}\n',
+          ),
+        );
+        assert.deepEqual(context.roots.list(), []);
+        for (const workspace_root of [workspace, other]) {
+          const failure = failureOf(
+            await call("generate_audio", { ...REQUEST, workspace_root }),
+          );
+          assert.equal(failure.code, "WORKSPACE_ROOT_REQUIRED");
+          assert.equal(failure.generation_calls, 0);
+        }
+        await session.assertCodexNotStarted();
+        assert.equal(await session.readJournal(), "");
+        for (const root of [workspace, other]) {
+          assert.deepEqual(await readdir(root), []);
+        }
+
+        // The next announcement counts as usual.
+        vanishing = undefined;
+        await publish([other], "roots_sync");
+        assert.deepEqual(await readRoots(), [other]);
+      },
+      { environmentRoot: null, listRoots: async () => published },
+    );
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test("a root on another computer is not even looked up", async () => {
   const { stat } = fsPromises;
   const lookedUp: string[] = [];
@@ -1198,6 +1267,33 @@ test("the process stops Codex before it ends", async (t) => {
           { event: "server_close", phase: "shutdown" },
           { event: "codex_exit", phase: "codex" },
         ]);
+      });
+    });
+  }
+});
+
+test("a crash of the process does not print the error", async (t) => {
+  for (const kind of ["throw", "reject"] as const) {
+    await t.test(kind, async () => {
+      await withServerProcess({}, {}, async (server) => {
+        await initialize(server);
+        await waitFor(
+          () => server.readLog().includes("roots_sync"),
+          "the server is not ready",
+        );
+        server.crash(kind, "SECRET");
+        assert.deepEqual(await server.waitForEnd(), { code: 1, signal: null });
+        assert.ok(!server.readLog().includes("SECRET"));
+        assert.deepEqual(parseLog(server.readLog()), [
+          { event: "server_start", phase: "startup", root_count: 1, tool_count: 3 },
+          { event: "server_ready", phase: "initialization", root_count: 1 },
+          { event: "roots_unavailable", phase: "roots" },
+          { event: "roots_sync", phase: "roots", root_count: 1 },
+          { event: "server_error", code: "INTERNAL_ERROR" },
+        ]);
+        for (const line of server.output) {
+          assert.equal((JSON.parse(line) as Json)["jsonrpc"], "2.0");
+        }
       });
     });
   }

@@ -31,10 +31,19 @@ const LIMIT_MS = 30_000;
 /**
  * Loaded by the server's process before anything else. Windows ends a process that
  * is sent a signal without asking it, so the process has to emit its signals
- * itself. Like a real one, a signal that nothing handles ends the process.
+ * itself. Like a real one, a signal that nothing handles ends the process. Errors
+ * that nothing handles have to come from the process itself, too.
  */
-const SIGNAL_RELAY = `data:text/javascript,${encodeURIComponent(`
-  process.on("message", (name) => {
+const RELAY = `data:text/javascript,${encodeURIComponent(`
+  process.on("message", (message) => {
+    if (typeof message === "object") {
+      const { kind, text } = message;
+      const error = new Error(text, { cause: new Error(text) });
+      if (kind === "throw") throw error;
+      void Promise.reject(error);
+      return;
+    }
+    const name = message;
     const deliver = () => process.emit(name, name) || process.exit(99);
     deliver();
     setImmediate(deliver);
@@ -110,6 +119,8 @@ export interface ServerProcess {
   notify(method: string): void;
   /** As if the server had received this signal twice in a row. */
   signal(name: "SIGINT" | "SIGTERM" | "SIGHUP"): void;
+  /** As if an error with this text had escaped from the code of the server. */
+  crash(kind: "throw" | "reject", text: string): void;
   readRecord(): Promise<FakeCodexRecord>;
   readJournal(): Promise<Array<Record<string, unknown>>>;
   /** Resolves when the server has ended by itself. */
@@ -180,7 +191,7 @@ async function runServerProcess(
 
   const child = spawn(
     process.execPath,
-    ["--import", "tsx", "--import", SIGNAL_RELAY, "src/gpt-audio/index.ts"],
+    ["--import", "tsx", "--import", RELAY, "src/gpt-audio/index.ts"],
     {
       cwd: PROJECT_ROOT,
       env: {
@@ -262,6 +273,7 @@ async function runServerProcess(
       },
       notify: (method) => send({ method }),
       signal: (name) => void child.send(name),
+      crash: (kind, text) => void child.send({ kind, text }),
       readRecord: fake.readRecord,
       readJournal: async () =>
         (await readFile(path.join(data, "runs.jsonl"), "utf8"))

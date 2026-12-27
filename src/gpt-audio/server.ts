@@ -442,6 +442,9 @@ export function createAudioServer(
         rootCount: context.roots.list().length,
       });
     } catch (error) {
+      // The roots so far may include one that has been withdrawn, so none is left
+      // until the client announces its roots again.
+      await context.roots.replace([]);
       logger.log("server_error", {
         phase: "roots",
         code: toErrorResult(error).code,
