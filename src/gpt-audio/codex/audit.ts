@@ -37,6 +37,31 @@ export interface CodexRunFacts {
   readonly damagedLines: number;
 }
 
+const RETRY_LIMIT = "exceeded retry limit, last status: ";
+const RETRY_LIMIT_STATUS = /^exceeded retry limit, last status: (\d{3})\b/;
+const RESET_TIME =
+  /[Tt]ry again at ((?:[A-Z][a-z]{2} \d{1,2}(?:st|nd|rd|th), \d{4} )?\d{1,2}:\d{2} [AP]M)\./;
+
+/**
+ * How the messages of a failed turn begin that the Codex CLI words itself and that
+ * help the user. Copied character by character from Codex CLI 0.180.0, with its
+ * curly and straight apostrophes. A version that words one of them differently
+ * only loses the reason.
+ */
+export const TURN_FAILURE_BEGINNINGS: readonly string[] = [
+  "You\u2019ve hit your usage limit",
+  "Your workspace is out of credits.",
+  "You hit your spend cap set ",
+  "Quota exceeded. Check your plan and billing details.",
+  "To use Codex with your ChatGPT plan, upgrade to Plus: ",
+  "Selected model is at capacity.",
+  "Policy-restricted capacity is unavailable.",
+  "Flex capacity unavailable.",
+  "We\u2019re currently experiencing high demand",
+  "Codex ran out of room in the model's context window.",
+  RETRY_LIMIT,
+];
+
 export interface AuditReport {
   /** Null when it is not known: when a 0 could hide a call that was made. */
   readonly generationCalls: number | null;
@@ -49,9 +74,9 @@ export interface AuditReport {
   /** Whether Codex did anything besides; this does not fail the audit. */
   readonly otherToolActivity: boolean;
   /**
-   * Why the Sound call or the turn failed, as the Sound tool or the Codex CLI put
-   * it. Never what the model of Codex wrote: a description could make it repeat
-   * private files. Not cleaned: it may hold links.
+   * Why the Sound call or the turn failed: as the Sound tool put it, or what is
+   * known of the Codex CLI's reason. Never what the model of Codex wrote: a
+   * description could make it repeat private files. Not cleaned: it may hold links.
    */
   readonly detail: string | null;
 }
@@ -303,7 +328,9 @@ function reportCount(
     exit.kind === "output_limit" ||
     damagedLines > 0 ||
     events.some(isAgentActivity) ||
-    events.some(isUncountedGeneration);
+    events.some(isUncountedGeneration) ||
+    // It may cost as much, or be a generation under a new name.
+    events.some((event) => readSoundCall(event)?.kind === "other");
   return mayHaveMissedOne ? null : 0;
 }
 
@@ -313,11 +340,24 @@ function readCallFailure({ error, result }: SoundCall): string {
   return typeof message === "string" ? message : readResultTexts(result).join("\n");
 }
 
-/** The text the Codex CLI gave for the failed turn; empty if there is none. */
+/**
+ * Why the turn failed, if the Codex CLI gave a reason that is known; otherwise
+ * empty. The answer is worded here: the CLI passes on what a server said, too, and
+ * that may name the account.
+ */
 function readTurnFailure(events: readonly CodexEvent[]): string {
   const error = events.find((event) => event.type === "turn.failed")?.["error"];
   const message = isRecord(error) ? error["message"] : undefined;
-  return typeof message === "string" ? message : "";
+  if (typeof message !== "string") return "";
+  const beginning = TURN_FAILURE_BEGINNINGS.find((known) => message.startsWith(known));
+  if (beginning === undefined) return "";
+  if (beginning === RETRY_LIMIT) {
+    const status = RETRY_LIMIT_STATUS.exec(message)?.[1];
+    return status === undefined ? "exceeded retry limit" : `${RETRY_LIMIT}${status}`;
+  }
+  const reason = beginning.replace(/:?\s*$/, "");
+  const time = RESET_TIME.exec(message)?.[1];
+  return time === undefined ? reason : `${reason} (try again at ${time})`;
 }
 
 /**

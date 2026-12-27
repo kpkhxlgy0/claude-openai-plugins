@@ -33,15 +33,21 @@ export type FetchAudioResultInput = {
 // see. By then, the generation is paid for.
 const OUTER_WHITE_SPACE = /^\s|\s$/;
 
-// Many blank lines or spaces can push the rest of the description out of view.
-const LONG_WHITE_SPACE = /\s{4}/;
+// Many blank lines or spaces can push the rest of the description out of view. The
+// joining characters that are allowed below are blank, too, and so is U+2800, the
+// braille pattern without dots.
+const LONG_BLANK = /[\s\u200c\u200d\ufe0f\u2800]{4}/u;
+
+// This is how a result names its task. If the Sound tool ever repeated the
+// description, such a line would count as a second task.
+const TASK_ID_LINE = /^\s*Task ID:/m;
 
 // The user approves the description as it is displayed, so nothing in it may be
 // invisible: tag characters, for one, can spell out a whole hidden sentence.
 // U+200C, U+200D and U+FE0F are allowed: some scripts and emoji need them.
 const INVISIBLE = /(?![\u200c\u200d\ufe0f])\p{Default_Ignorable_Code_Point}/u;
 
-function hasInvisibleText(value: string): boolean {
+export function hasInvisibleText(value: string): boolean {
   return (
     INVISIBLE.test(value) ||
     [...value].some(
@@ -67,13 +73,15 @@ const descriptionSchema = z
   .refine((value) => !OUTER_WHITE_SPACE.test(value), {
     error: "description must have no white space at either end",
   })
-  .refine((value) => !LONG_WHITE_SPACE.test(value), {
-    error:
-      "description must have no more than three white-space characters in a row",
+  .refine((value) => !LONG_BLANK.test(value), {
+    error: "description must have no more than three blank characters in a row",
   })
   .refine((value) => !hasInvisibleText(value), {
     error:
       "description must have no invisible or control characters other than line feeds",
+  })
+  .refine((value) => !TASK_ID_LINE.test(value), {
+    error: 'description must have no line that begins with "Task ID:"',
   });
 
 function isWholeSteps(seconds: number): boolean {

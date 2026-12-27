@@ -5,6 +5,7 @@ import {
   auditGeneration,
   generationArgumentsMatch,
   snapshotGeneration,
+  TURN_FAILURE_BEGINNINGS,
   type AuditReport,
   type CodexExit,
   type CodexRunFacts,
@@ -115,9 +116,11 @@ function mayHideGeneration(events: readonly CodexEvent[]): boolean {
   return events.some((event) => {
     const tool = event.item?.["tool"];
     const namesGeneration = typeof tool === "string" && tool.includes("generate_audio");
+    const kind = readSoundCall(event)?.kind;
     return (
       isAgentActivity(event) ||
-      (namesGeneration && readSoundCall(event)?.kind !== "generate")
+      kind === "other" ||
+      (namesGeneration && kind !== "generate")
     );
   });
 }
@@ -972,6 +975,29 @@ test("auditFetch does not report 0 calls when one may have gone unseen", () => {
   }
 });
 
+test("neither audit reports 0 calls after a call of another Sound tool", () => {
+  const timeout: CodexExit = { kind: "timeout" };
+  for (const tool of [EXTEND, "sound_extend_audio", "sound.generateAudio"]) {
+    const other = call(tool, { id: "item_5" });
+    // Whether it has finished or only begun.
+    for (const lines of [other, other.slice(0, 1)]) {
+      assertFailed(auditRun(envelope(lines)), "SOUND_TOOL_NOT_CALLED", null, tool);
+      assertFailed(auditRun(envelope(lines), timeout), "TIMEOUT", null, tool);
+      const next = envelope([...generation(), ...lines]);
+      assertFailed(auditRun(next), "UNEXPECTED_SOUND_CALL", 1, tool);
+
+      for (const fetched of [lines, [...resultCall(), ...lines]]) {
+        const run = envelope(fetched);
+        assertFailed(auditFetchRun(run), "UNEXPECTED_SOUND_CALL", null, tool);
+        assertFailed(auditFetchRun(run, timeout), "TIMEOUT", null, tool);
+      }
+      assertFailed(auditFetchRun(next), "GENERATION_COUNT_MISMATCH", 1, tool);
+    }
+  }
+  // A result call is a Sound call, too, but one that is known to generate nothing.
+  assertFailed(auditRun(envelope(resultCall())), "SOUND_TOOL_NOT_CALLED", 0);
+});
+
 test("the trace of an uncounted generation ranks right after a run that failed", () => {
   const [trace = ""] = TRACE_LINES;
   const wrong = generation({ arguments: { ...ARGUMENTS, seed: 1 }, status: "failed" });
@@ -1032,7 +1058,7 @@ test("auditGeneration reports the first violation in the fixed order", () => {
   for (const [failure, generationCalls, lines, exit] of steps) {
     assertFailed(auditRun(envelope(lines), exit), failure, generationCalls, failure);
   }
-  assertFailed(auditRun(envelope(extend)), "SOUND_TOOL_NOT_CALLED", 0);
+  assertFailed(auditRun(envelope(extend)), "SOUND_TOOL_NOT_CALLED", null);
 });
 
 test("both audits report that Codex used other tools, without failing the run", () => {
@@ -1047,6 +1073,7 @@ test("both audits report that Codex used other tools, without failing the run", 
     { type: "web_search", query: "x" },
     { type: "mcp_tool_call", server: "files", tool: "read", status: "completed" },
     { type: "mcp_tool_call", server: "codex_apps", tool: "drive.search" },
+    { type: "tool_call", tool: "image_generation", status: "completed" },
     { type: "something_new" },
   ]) {
     const label = JSON.stringify(item);
@@ -1097,7 +1124,7 @@ const CONTENT_FAILURE = {
     { type: "text", text: "Second line" },
   ],
 };
-const TURN_FAILURE = "You have reached your usage limit";
+const TURN_FAILURE = "Selected model is at capacity.";
 
 function turnFailed(error: unknown): string {
   return JSON.stringify({ type: "turn.failed", error });
@@ -1194,6 +1221,116 @@ test("without a text of the call, both audits report why the turn failed", () =>
   assert.equal(auditRun(generated).detail, CALL_FAILURE);
   const fetched = envelope([...failedCall(resultCall(), failure), both]);
   assert.equal(auditFetchRun(fetched).detail, CALL_FAILURE);
+});
+
+/** How both audits explain a turn that failed with this message. */
+function explainTurn(message: string): string | null {
+  const lines = envelope([turnFailed({ message })], { completed: false });
+  const { detail } = auditRun(lines);
+  assert.equal(auditFetchRun(lines).detail, detail, message);
+  return detail;
+}
+
+// The words of Codex CLI 0.180.0, and what is reported of them.
+const USAGE_LIMIT = "You\u2019ve hit your usage limit";
+const KNOWN_TURN_FAILURES: ReadonlyArray<[beginning: string, detail: string]> = [
+  [USAGE_LIMIT, USAGE_LIMIT],
+  ["Your workspace is out of credits.", "Your workspace is out of credits."],
+  ["You hit your spend cap set ", "You hit your spend cap set"],
+  [
+    "Quota exceeded. Check your plan and billing details.",
+    "Quota exceeded. Check your plan and billing details.",
+  ],
+  [
+    "To use Codex with your ChatGPT plan, upgrade to Plus: ",
+    "To use Codex with your ChatGPT plan, upgrade to Plus",
+  ],
+  ["Selected model is at capacity.", "Selected model is at capacity."],
+  [
+    "Policy-restricted capacity is unavailable.",
+    "Policy-restricted capacity is unavailable.",
+  ],
+  ["Flex capacity unavailable.", "Flex capacity unavailable."],
+  [
+    "We\u2019re currently experiencing high demand",
+    "We\u2019re currently experiencing high demand",
+  ],
+  [
+    "Codex ran out of room in the model's context window.",
+    "Codex ran out of room in the model's context window.",
+  ],
+  ["exceeded retry limit, last status: ", "exceeded retry limit"],
+];
+
+test("a known failure of the turn is reported in the plugin's own words", () => {
+  assert.deepEqual(
+    TURN_FAILURE_BEGINNINGS,
+    KNOWN_TURN_FAILURES.map(([beginning]) => beginning),
+  );
+  for (const [beginning, detail] of KNOWN_TURN_FAILURES) {
+    for (const rest of ["", "MARKER", " MARKER\norg-MARKER, request id: MARKER"]) {
+      assert.equal(explainTurn(`${beginning}${rest}`), detail, beginning);
+    }
+  }
+});
+
+test("of the rest of a known failure, only a time or a status is reported", () => {
+  const cases: Array<[message: string, detail: string]> = [
+    [
+      `${USAGE_LIMIT}. Upgrade to Pro or try again at 3:05 PM.`,
+      `${USAGE_LIMIT} (try again at 3:05 PM)`,
+    ],
+    [
+      `${USAGE_LIMIT}. Try again at Dec 28th, 2026 3:05 PM.`,
+      `${USAGE_LIMIT} (try again at Dec 28th, 2026 3:05 PM)`,
+    ],
+    [
+      "You hit your spend cap set by MARKER. Try again at 11:59 AM. MARKER",
+      "You hit your spend cap set (try again at 11:59 AM)",
+    ],
+    [`${USAGE_LIMIT}. Try again at MARKER 3:05 PM.`, USAGE_LIMIT],
+    [`${USAGE_LIMIT}. Try again at 3:05 PM MARKER.`, USAGE_LIMIT],
+    [`${USAGE_LIMIT}. Try again later.`, USAGE_LIMIT],
+    [
+      "exceeded retry limit, last status: 429, request id: abc",
+      "exceeded retry limit, last status: 429",
+    ],
+    [
+      "exceeded retry limit, last status: 429 Too Many Requests",
+      "exceeded retry limit, last status: 429",
+    ],
+    ["exceeded retry limit, last status: 4290", "exceeded retry limit"],
+    ["exceeded retry limit, last status: MARKER 429", "exceeded retry limit"],
+  ];
+  for (const [message, detail] of cases) {
+    assert.equal(explainTurn(message), detail, message);
+  }
+});
+
+test("any other failure of the turn is not reported", () => {
+  for (const message of [
+    // Holds the id of an account.
+    "rate limit exceeded: Rate limit reached for organization org-abc",
+    "stream disconnected before completion: MARKER",
+    "unexpected status 400 Bad Request: MARKER",
+    "Incomplete response returned, reason: MARKER",
+    "turn failed",
+    "The disk is full",
+    "",
+    ...KNOWN_TURN_FAILURES.flatMap(([beginning]) => [
+      `Error: ${beginning}`,
+      ` ${beginning}`,
+      `\n${beginning}`,
+      beginning.slice(0, -2),
+    ]),
+    // A straight apostrophe where the CLI writes a curly one, and the reverse.
+    "You've hit your usage limit",
+    "We're currently experiencing high demand",
+    "Codex ran out of room in the model\u2019s context window.",
+    "you\u2019ve hit your usage limit",
+  ]) {
+    assert.equal(explainTurn(message), null, JSON.stringify(message));
+  }
 });
 
 test("what the model of Codex wrote is never reported", () => {
@@ -1348,14 +1485,14 @@ test("auditFetch rejects any generation call", () => {
 test("a sound call without an id never passes auditFetch", () => {
   const withoutId = ([, completed = ""]: string[]): string => without(completed, "id");
   const fixture = loadFixtureLines("fetch");
-  const runs: Array<[string, string[], ErrorCode, number]> = [
+  const runs: Array<[string, string[], ErrorCode, number | null]> = [
     [
       "generation",
       [...fixture, withoutId(generation())],
       "GENERATION_COUNT_MISMATCH",
       1,
     ],
-    ["other tool", [...fixture, withoutId(call(EXTEND))], "UNEXPECTED_SOUND_CALL", 0],
+    ["other tool", [...fixture, withoutId(call(EXTEND))], "UNEXPECTED_SOUND_CALL", null],
     ["second result", [...fixture, withoutId(resultCall())], "UNEXPECTED_SOUND_CALL", 0],
     ["only result", envelope([withoutId(resultCall())]), "UNEXPECTED_SOUND_CALL", 0],
   ];
@@ -1391,7 +1528,7 @@ test("auditFetch needs exactly the requested task id as arguments", () => {
   assertFailed(
     auditFetchRun(envelope([...resultCall(), ...call(EXTEND, { id: "item_3" })])),
     "UNEXPECTED_SOUND_CALL",
-    0,
+    null,
     "another sound tool",
   );
 });
@@ -1424,12 +1561,12 @@ test("auditFetch reports the first violation in the fixed order", () => {
   const extend = call(EXTEND, { id: "item_other" });
   const failed = resultCall({ status: "failed" });
   const everything = [AGENT_LINE, ...generation(), ...extend, ...failed];
-  const steps: Array<[ErrorCode, number, string[], CodexExit]> = [
+  const steps: Array<[ErrorCode, number | null, string[], CodexExit]> = [
     ["TIMEOUT", 1, everything, { kind: "timeout" }],
     ["CODEX_FAILED", 1, everything, { kind: "exited", code: 3 }],
     ["UNEXPECTED_AGENT_ACTIVITY", 1, everything, EXIT_OK],
     ["GENERATION_COUNT_MISMATCH", 1, everything.slice(1), EXIT_OK],
-    ["UNEXPECTED_SOUND_CALL", 0, [...extend, ...failed], EXIT_OK],
+    ["UNEXPECTED_SOUND_CALL", null, [...extend, ...failed], EXIT_OK],
     ["GENERATION_FAILED", 0, failed, EXIT_OK],
     ["OUTPUT_MISSING", 0, resultCall({ wav: null }), EXIT_OK],
   ];
@@ -1441,7 +1578,7 @@ test("auditFetch reports the first violation in the fixed order", () => {
       failure,
     );
   }
-  assertFailed(auditFetchRun(envelope(extend)), "UNEXPECTED_SOUND_CALL", 0);
+  assertFailed(auditFetchRun(envelope(extend)), "UNEXPECTED_SOUND_CALL", null);
 });
 
 test("snapshotGeneration follows the recorded run as its events arrive", () => {

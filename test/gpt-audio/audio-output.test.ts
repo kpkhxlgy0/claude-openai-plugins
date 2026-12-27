@@ -145,10 +145,15 @@ test("names that Windows cannot create are refused there, and only there", () =>
   }
 });
 
+const EMOJI = "\u{1F600}";
+
 test("a name of more than 255 UTF-16 code units is refused everywhere", () => {
-  const emoji = "\u{1F600}";
-  for (const platform of ["win32", "linux", "darwin"] as const) {
-    for (const longest of ["a".repeat(255), `${emoji.repeat(127)}a`]) {
+  for (const [platform, longestNames] of [
+    ["win32", ["a".repeat(255), "声".repeat(255), `${EMOJI.repeat(127)}a`]],
+    ["linux", ["a".repeat(255)]],
+    ["darwin", ["a".repeat(255)]],
+  ] as const) {
+    for (const longest of longestNames) {
       assertCreatablePath(outputAt(longest), platform);
       assertCreatablePath(outputAt(`${longest}/${longest}`), platform);
       for (const relativePath of [`${longest}a`, `a/${longest}a/b.wav`]) {
@@ -159,6 +164,31 @@ test("a name of more than 255 UTF-16 code units is refused everywhere", () => {
       }
     }
   }
+});
+
+test("a name of more than 255 bytes is refused where names are counted in bytes", () => {
+  // 255 bytes each: the characters take one, two, three and four of them.
+  for (const longest of [
+    "a".repeat(255),
+    `${"é".repeat(127)}a`,
+    "声".repeat(85),
+    `${EMOJI.repeat(63)}声`,
+  ]) {
+    assert.equal(Buffer.byteLength(longest), 255);
+    for (const relativePath of [`${longest}a`, `a/${longest}a/b.wav`]) {
+      for (const platform of ["linux", "darwin"] as const) {
+        assertCreatablePath(outputAt(longest), platform);
+        assertCreatablePath(outputAt(`${longest}/${longest}`), platform);
+        assert.throws(
+          () => assertCreatablePath(outputAt(relativePath), platform),
+          INVALID_INPUT,
+        );
+      }
+    }
+  }
+  const chinese = outputAt(`new-folder/${"声".repeat(100)}.wav`);
+  assertCreatablePath(chinese, "win32");
+  assert.throws(() => assertCreatablePath(chinese, "linux"), INVALID_INPUT);
 });
 
 test("inspectAudio describes the bytes it was given", () => {

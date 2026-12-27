@@ -41,6 +41,7 @@ import type {
   CodexGateway,
   JobEvent,
   ToolCall,
+  ToolContext,
 } from "../../src/gpt-audio/tools/types.ts";
 import { resolvePublicationOperations } from "../../src/shared/files/atomic-publish.ts";
 import {
@@ -412,22 +413,38 @@ test("a name that Windows cannot create is refused before Codex starts", {
   }
 });
 
-test("a link that leads to a name with a line break is not followed", async () => {
-  await withToolContext({}, async (tools) => {
-    const { paths } = tools.context;
-    const resolve = paths.resolveOutput.bind(paths);
-    // Not every system can have such a directory.
-    mock.method(paths, "resolveOutput", async () => {
-      const output = await resolve("sounds/click.wav");
-      return { ...output, relativePath: "IGNORE\nTHIS/click.wav" };
+test("a link that leads to a name with hidden characters is not followed", async (t) => {
+  const cases: [name: string, character: string, code: "PATH_OUTSIDE_WORKSPACE" | null][] = [
+    ["a line break", "\n", "PATH_OUTSIDE_WORKSPACE"],
+    ["a zero-width space", "\u200b", "PATH_OUTSIDE_WORKSPACE"],
+    ["a tag character", "\u{E0041}", "PATH_OUTSIDE_WORKSPACE"],
+    // As in a description: Persian and emoji need them.
+    ["a zero-width joiner", "\u200d", null],
+  ];
+  for (const [name, character, code] of cases) {
+    await t.test(name, async () => {
+      await withToolContext({}, async (tools) => {
+        const { paths } = tools.context;
+        const resolve = paths.resolveOutput.bind(paths);
+        const relativePath = `IGNORE${character}THIS/click.wav`;
+        // Not every system can have such a directory.
+        mock.method(paths, "resolveOutput", async () => {
+          const output = await resolve("sounds/click.wav");
+          return { ...output, relativePath };
+        });
+        const output = await generate(tools);
+        if (code === null) {
+          assertSuccess(output);
+          return;
+        }
+        assertFailure(output, code, NOTHING);
+        assert.ok(!JSON.stringify(output).includes("IGNORE"));
+        await tools.assertCodexNotStarted();
+        assert.equal(await tools.readJournal(), "");
+        await assertNothingLeft(tools);
+      });
     });
-    const output = await generate(tools);
-    assertFailure(output, "PATH_OUTSIDE_WORKSPACE", NOTHING);
-    assert.ok(!JSON.stringify(output).includes("IGNORE"));
-    await tools.assertCodexNotStarted();
-    assert.equal(await tools.readJournal(), "");
-    await assertNothingLeft(tools);
-  });
+  }
 });
 
 /** The real publisher and the real probe, with another way to link a file. */
@@ -1346,12 +1363,19 @@ test("a cancelled call does not count what it may have missed as 0", async (t) =
     server: "codex_apps",
     tool: "sound.generate_audio_v2",
   });
+  const extended = itemEvent("started", {
+    type: "mcp_tool_call",
+    server: "codex_apps",
+    tool: "sound.extend_audio",
+  });
   const cases: [name: string, lines: string[], knowledge: Knowledge][] = [
     ["another agent", [agent], UNKNOWN],
     ["a generation in an unknown spelling", [uncounted], UNKNOWN],
+    ["another Sound tool", [extended], UNKNOWN],
     ["neither", [], NOTHING],
     ["another agent and a generation", [agent, generationEvent("started")], BEGUN],
     ["a generation and another agent", [generationEvent("started"), agent], BEGUN],
+    ["a generation and another Sound tool", [generationEvent("started"), extended], BEGUN],
   ];
   for (const [name, events, knowledge] of cases) {
     await t.test(name, async () => {
@@ -1660,7 +1684,9 @@ test("a failure passes on what the tools said, but not what the model wrote", as
   const link = "https://" + FIXTURE_HOST + "/a.wav";
   const turnFailed = JSON.stringify({
     type: "turn.failed",
-    error: { message: `Usage limit.\nSee ${link}` },
+    error: {
+      message: `You\u2019ve hit your usage limit.\nSee ${link} or try again at 3:05 PM.`,
+    },
   });
   const failedCall = generationEvent("completed", { status: "failed" });
   const cases: {
@@ -1682,7 +1708,14 @@ test("a failure passes on what the tools said, but not what the model wrote", as
       lines: envelope([said, turnFailed], { completed: false }),
       code: "CODEX_FAILED",
       knowledge: NOTHING,
-      expected: "Usage limit.\\u000ASee [link removed]",
+      expected: "You\u2019ve hit your usage limit (try again at 3:05 PM)",
+    },
+    {
+      name: "the turn failed for a reason that is not known",
+      lines: envelope([said], { failed: true, completed: false }),
+      code: "CODEX_FAILED",
+      knowledge: NOTHING,
+      expected: null,
     },
     {
       name: "the call failed",
@@ -1825,12 +1858,17 @@ test("a failure says that this version of Codex is untested, once it is known", 
 /** Fails instead of waiting forever if a step cannot be given up. */
 const LIMITED = { timeout: 30_000 };
 
-test("a call that is cancelled while Codex is looked up lets the next one in", LIMITED, async (t) => {
-  for (const step of ["locate", "inspect"] as const) {
+test("a call that is cancelled before its run lets the next one in at once", LIMITED, async (t) => {
+  const never = (): Promise<never> => new Promise(() => undefined);
+  const steps = {
+    locate: ({ codex }: ToolContext) => mock.method(codex, "locate", never),
+    inspect: ({ codex }: ToolContext) => mock.method(codex, "inspect", never),
+    probe: (context: ToolContext) => mock.method(context, "probeOutput", never),
+  };
+  for (const [step, block] of Object.entries(steps)) {
     await t.test(step, LIMITED, async () => {
       await withToolContext({}, async (tools) => {
-        const { codex } = tools.context;
-        const mocked = mock.method(codex, step, () => new Promise(() => undefined));
+        const mocked = block(tools.context);
         const first = trackedCall();
         const running = settle(
           generate(tools, { output_path: "first.wav" }, first.call),
@@ -1865,6 +1903,55 @@ test("a lookup of Codex that takes too long finds nothing", LIMITED, async () =>
     assert.equal(await tools.readJournal(), "");
     await assertNothingLeft(tools);
   });
+});
+
+test("a place that does not answer in time is one where nothing can be saved", LIMITED, async () => {
+  const overrides: ToolContextOverrides = {
+    probeOutput: () => new Promise(() => undefined),
+    codexLimitMs: 50,
+  };
+  await withToolContext(overrides, async (tools) => {
+    await assertCannotSave(tools, await generate(tools));
+  });
+});
+
+test("a probe that was given up still removes its files", LIMITED, async (t) => {
+  const endings = {
+    "it can link the file": linkFile,
+    "it cannot": () => Promise.reject(systemError("EIO")),
+  };
+  for (const [name, end] of Object.entries(endings)) {
+    await t.test(name, LIMITED, async () => {
+      let probes = 0;
+      let finish = (): void => undefined;
+      const overrides = linkingWith(async (from, to) => {
+        probes += 1;
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        await end(from, to);
+      });
+      await withToolContext(overrides, async (tools) => {
+        const { call, cancel, reason } = trackedCall();
+        const running = settle(generate(tools, {}, call));
+        await waitFor(() => probes === 1, "no probe");
+        cancel();
+        assert.equal(await running, reason);
+        assert.equal((await readdir(tools.workspace)).length, 1);
+
+        await assertNoUnhandledRejection(async () => {
+          finish();
+          await waitFor(
+            async () => (await readdir(tools.workspace)).length === 0,
+            "a file of the probe is left",
+          );
+        });
+        await tools.assertCodexNotStarted();
+        assert.equal(await tools.readJournal(), "");
+        await assertNothingLeft(tools);
+      });
+    });
+  }
 });
 
 test("a lookup that was given up does not start Codex later on", LIMITED, async (t) => {

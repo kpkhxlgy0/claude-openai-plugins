@@ -135,7 +135,7 @@ const RECENT_RUNS_RULES = [
 const STATUS_DESCRIPTION = [
   "Report how Codex is set up, the workspace roots and what the last runs did.",
   "Generates nothing and starts no Codex run, so it costs no quota.",
-  "In recent_runs, the outcome unknown means that the run is still going or was interrupted, and generation_calls null means that it may have spent quota.",
+  "In recent_runs, the outcome unknown means that the run is still going or was interrupted, and generation_calls null (shown as unknown in the text) means that it may have spent quota.",
   RECENT_RUNS_RULES,
 ].join(" ");
 
@@ -143,7 +143,7 @@ const GENERATE_DESCRIPTION = [
   "Have Codex generate one sound with the Sound tool of the user's ChatGPT plan and save it as a new WAV file.",
   "Every call asks for exactly one generation, which spends the user's quota, so get the user's consent to this particular call first.",
   "Never repeat a call because it failed or was interrupted, and get the user's consent again before sending a corrected call.",
-  "In the result, generation_calls is the number of generation calls the server saw Codex make: 0 means that none was seen, which is certain only if the call was refused before Codex started, because after a run that failed, timed out or was cancelled a generation may still have been made; 1 means that one was requested, so treat it as charged whether or not a file was saved; more than 1 means that quota may have been spent more than once; null means that the calls could not be counted.",
+  "In the result, generation_calls is the number of generation calls the server saw Codex make: 0 means that none was seen, which is certain only if the call was refused before Codex started, because after a run that failed, timed out or was cancelled a generation may still have been made; 1 means that one was requested, so treat it as charged whether or not a file was saved; more than 1 means that quota may have been spent more than once; null (shown as unknown in the text) means that the calls could not be counted.",
   "A failed run may also contain other Sound calls, which this number leaves out and which may have cost quota.",
   "Tell the user this value as it is, and never turn null into 0.",
   "On failure, read generation_calls, task_id and recoverable in the result: if recoverable is true, the sound can still be saved with fetch_audio_result and that task_id without generating again, so offer that to the user instead of generating again, and call it only after the user agrees.",
@@ -160,7 +160,7 @@ const FETCH_DESCRIPTION = [
   "Save the sound of an earlier generation as a new WAV file without generating it again, for example because its download failed.",
   "Accepts only the task_id of a sound that generate_audio of this plugin has generated.",
   "Spends no Sound generation, but starts one Codex run, which counts toward Codex usage; whether it counts toward the Sound allowance is not visible, so tell the user both and call it only after the user agrees.",
-  "In its result, generation_calls is normally 0; a higher number means that Codex made a generation it was not asked for, and null means that the calls could not be counted.",
+  "In its result, generation_calls is normally 0; a higher number means that Codex made a generation it was not asked for, and null (shown as unknown in the text) means that the calls could not be counted.",
   RECENT_RUNS_RULES,
   `Input: ${OUTPUT_RULES}`,
 ].join(" ");
@@ -442,8 +442,9 @@ export function createAudioServer(
         rootCount: context.roots.list().length,
       });
     } catch (error) {
-      // The roots so far may include one that has been withdrawn, so none is left
-      // until the client announces its roots again.
+      // The roots so far may include one that has been withdrawn, so none is left.
+      // The next call tries again.
+      synchronizationStarted = false;
       await context.roots.replace([]);
       logger.log("server_error", {
         phase: "roots",

@@ -53,7 +53,7 @@ export const ERROR_MESSAGES: Readonly<Record<AudioErrorCode, string>> = {
     "Codex finished without making the requested Sound tool call",
   GENERATION_FAILED: "The Sound tool call did not complete successfully",
   GENERATION_COUNT_MISMATCH:
-    "Codex made more generation calls than requested, so no audio was published",
+    "Codex made a generation call that was not requested or could not be counted, so no audio was published",
   REQUEST_MISMATCH:
     "The generation call did not match the request exactly, so no audio was published",
   UNEXPECTED_SOUND_CALL:

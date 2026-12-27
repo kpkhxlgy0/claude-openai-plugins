@@ -24,7 +24,7 @@ import {
   type Progress,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { audioError, ERROR_CODES } from "../../src/gpt-audio/errors.ts";
+import { AppError, audioError, ERROR_CODES } from "../../src/gpt-audio/errors.ts";
 import {
   CODEX_TIMEOUT_MS,
   MAX_PENDING_REQUESTS,
@@ -354,6 +354,42 @@ test("tools/list shows the three tools", async () => {
   });
 });
 
+test("roots that could not be approved are read again by the next call", async () => {
+  // Between the check of the roots and their approval.
+  let failures = 2;
+  await withSession({}, async (session) => {
+    const { call, context, logs } = session;
+    const replace = context.roots.replace.bind(context.roots);
+    mock.method(context.roots, "replace", async (roots: readonly string[]) => {
+      if (roots.length > 0 && failures > 0) {
+        failures -= 1;
+        throw new AppError("CONFIG_INVALID", "gone");
+      }
+      await replace(roots);
+    });
+    const events = (): unknown[] =>
+      logs
+        .map((line) => (JSON.parse(line) as { event: string }).event)
+        .filter((event) => ["server_error", "roots_sync"].includes(event));
+
+    // Every call tries once, and none runs on roots that are not approved.
+    for (const attempts of [1, 2]) {
+      const failure = failureOf(await call("generate_audio", REQUEST));
+      assert.equal(failure.code, "WORKSPACE_ROOT_REQUIRED");
+      assert.equal(failure.generation_calls, 0);
+      assert.deepEqual(context.roots.list(), []);
+      assert.deepEqual(events(), Array(attempts).fill("server_error"));
+    }
+    await session.assertCodexNotStarted();
+    assert.equal(await session.readJournal(), "");
+
+    successOf(await call("generate_audio", REQUEST));
+    // What has succeeded is not repeated.
+    statusOf(await call("get_status"));
+    assert.deepEqual(events(), ["server_error", "server_error", "roots_sync"]);
+  });
+});
+
 test("the descriptions tell a model what a call costs and what it may ask for", async () => {
   await withSession({}, async ({ client }) => {
     const { tools } = await client.listTools();
@@ -393,7 +429,7 @@ test("the descriptions tell a model what a call costs and what it may ask for", 
     assert.match(generate, /interrupted.*get_status/);
     for (const sentence of [
       "Never repeat a call because it failed or was interrupted, and get the user's consent again before sending a corrected call.",
-      "In the result, generation_calls is the number of generation calls the server saw Codex make: 0 means that none was seen, which is certain only if the call was refused before Codex started, because after a run that failed, timed out or was cancelled a generation may still have been made; 1 means that one was requested, so treat it as charged whether or not a file was saved; more than 1 means that quota may have been spent more than once; null means that the calls could not be counted.",
+      "In the result, generation_calls is the number of generation calls the server saw Codex make: 0 means that none was seen, which is certain only if the call was refused before Codex started, because after a run that failed, timed out or was cancelled a generation may still have been made; 1 means that one was requested, so treat it as charged whether or not a file was saved; more than 1 means that quota may have been spent more than once; null (shown as unknown in the text) means that the calls could not be counted.",
       "A failed run may also contain other Sound calls, which this number leaves out and which may have cost quota.",
       "Tell the user this value as it is, and never turn null into 0.",
       "if recoverable is true, the sound can still be saved with fetch_audio_result and that task_id without generating again, so offer that to the user instead of generating again, and call it only after the user agrees.",
@@ -407,7 +443,7 @@ test("the descriptions tell a model what a call costs and what it may ask for", 
     assert.match(fetch, /only.*task_id.*generate_audio/i);
     for (const sentence of [
       "Spends no Sound generation, but starts one Codex run, which counts toward Codex usage; whether it counts toward the Sound allowance is not visible, so tell the user both and call it only after the user agrees.",
-      "In its result, generation_calls is normally 0; a higher number means that Codex made a generation it was not asked for, and null means that the calls could not be counted.",
+      "In its result, generation_calls is normally 0; a higher number means that Codex made a generation it was not asked for, and null (shown as unknown in the text) means that the calls could not be counted.",
     ]) {
       assert.ok(fetch.includes(sentence), sentence);
     }
@@ -416,9 +452,12 @@ test("the descriptions tell a model what a call costs and what it may ask for", 
     assert.match(status, /starts no Codex run/);
     assert.ok(
       status.includes(
-        "In recent_runs, the outcome unknown means that the run is still going or was interrupted, and generation_calls null means that it may have spent quota.",
+        "In recent_runs, the outcome unknown means that the run is still going or was interrupted, and generation_calls null (shown as unknown in the text) means that it may have spent quota.",
       ),
     );
+    for (const description of [generate, fetch, status]) {
+      assert.equal(description.split("(shown as unknown in the text)").length, 2);
+    }
 
     for (const description of [status, fetch]) {
       for (const sentence of [
@@ -843,10 +882,12 @@ test("the log tells the steps and nothing else", async () => {
     successOf(await call("generate_audio", input));
     const refusal = failureOf(await call("generate_audio", input));
     assert.equal(refusal.code, "OUTPUT_EXISTS");
-    const lines = envelope([], { failed: true, completed: false });
+    const reason = "Flex capacity unavailable.";
+    const turnFailed = { type: "turn.failed", error: { message: `${reason} RECEIVED` } };
+    const lines = envelope([JSON.stringify(turnFailed)], { completed: false });
     await setPlan({ exec: { lines, lastMessage: "WRITTEN" } });
     const failure = failureOf(await call("generate_audio", REQUEST));
-    assert.equal(failure.codex_message, "turn failed");
+    assert.equal(failure.codex_message, reason);
     statusOf(await call("get_status"));
 
     assert.deepEqual(
@@ -873,7 +914,8 @@ test("the log tells the steps and nothing else", async () => {
       "secret-name",
       FIXTURE_HOST,
       FIXTURE_TASK_ID,
-      "turn failed",
+      reason,
+      "RECEIVED",
       "WRITTEN",
       path.basename(path.dirname(tempRoot)),
       JSON.stringify(workspace).slice(1, -1),

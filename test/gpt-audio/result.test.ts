@@ -272,7 +272,7 @@ test("a failure with a Codex message puts everything in the text", () => {
     isError: true,
     code: "GENERATION_COUNT_MISMATCH",
     message:
-      "GENERATION_COUNT_MISMATCH: Codex made more generation calls than requested, so no audio was published",
+      "GENERATION_COUNT_MISMATCH: Codex made a generation call that was not requested or could not be counted, so no audio was published",
     generation_calls: 2,
     task_id: TASK_ID,
     recoverable: false,
@@ -286,7 +286,7 @@ test("a failure with a Codex message puts everything in the text", () => {
   assert.equal(
     textOf(output),
     [
-      "GENERATION_COUNT_MISMATCH: Codex made more generation calls than requested, so no audio was published",
+      "GENERATION_COUNT_MISMATCH: Codex made a generation call that was not requested or could not be counted, so no audio was published",
       "generation_calls: 2",
       `task_id: ${TASK_ID}`,
       "recoverable: false",

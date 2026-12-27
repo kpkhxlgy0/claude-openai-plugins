@@ -43,9 +43,9 @@ export interface ToolContext {
   readonly serverVersion: string;
   readonly codexTimeoutMs: number;
   /**
-   * For finding Codex, and in the status for inspecting it, too. The lookup has no
-   * limit of its own, and a PATH entry on a drive that does not answer can take very
-   * long.
+   * For finding Codex, for trying out the output location, and in the status for
+   * inspecting Codex, too. The first two have no limit of their own, and a drive that
+   * does not answer can take very long.
    */
   readonly codexLimitMs: number;
   /** How often progress is reported while a call waits or Codex runs. */

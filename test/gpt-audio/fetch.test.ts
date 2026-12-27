@@ -384,6 +384,10 @@ test("a failed fetch passes on what the tools said, but not what the model wrote
   const written = "PRIVATE";
   const item = { id: "item_9", type: "agent_message", text: written };
   const said = JSON.stringify({ type: "item.completed", item });
+  const turnFailed = JSON.stringify({
+    type: "turn.failed",
+    error: { message: "Your workspace is out of credits. Ask PRIVATE for more." },
+  });
   const failedCall = resultEvent("completed", { status: "failed" });
   const cases: {
     name: string;
@@ -399,9 +403,15 @@ test("a failed fetch passes on what the tools said, but not what the model wrote
     },
     {
       name: "the turn failed",
+      lines: envelope([said, turnFailed], { completed: false }),
+      code: "CODEX_FAILED",
+      expected: "Your workspace is out of credits.",
+    },
+    {
+      name: "the turn failed for a reason that is not known",
       lines: envelope([said], { failed: true, completed: false }),
       code: "CODEX_FAILED",
-      expected: "turn failed",
+      expected: null,
     },
     {
       name: "the call failed",

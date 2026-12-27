@@ -23,8 +23,12 @@ const RANDOM_SUFFIX_BYTES = 4;
 /** The one sentence for everything that is wrong with the input of a tool. */
 export const INVALID_INPUT_MESSAGE = "Audio tool input is invalid";
 
-// In UTF-16 code units, which is what Windows counts. Other systems count bytes
-// and may refuse a shorter name, but none of them accepts a longer one.
+/** For a place where the probe fails, or does not get an answer in time. */
+export const UNUSABLE_OUTPUT_MESSAGE =
+  "The output location is not writable or its file system does not support hard links";
+
+// Windows counts UTF-16 code units, and no system accepts more of them. The other
+// systems count bytes, which a name can have more of.
 const MAX_NAME_LENGTH = 255;
 const FORBIDDEN_ON_WINDOWS = /[<>"|?*\u0000-\u001f]|[. ]$/;
 
@@ -89,7 +93,9 @@ export function assertCreatablePath(
   for (const name of output.relativePath.split("/")) {
     if (
       name.length > MAX_NAME_LENGTH ||
-      (platform === "win32" && FORBIDDEN_ON_WINDOWS.test(name))
+      (platform === "win32"
+        ? FORBIDDEN_ON_WINDOWS.test(name)
+        : Buffer.byteLength(name, "utf8") > MAX_NAME_LENGTH)
     ) {
       throw new AppError("INVALID_INPUT", INVALID_INPUT_MESSAGE);
     }
@@ -223,10 +229,7 @@ export function createOutputProbe(
         break;
       }
     }
-    throw new AppError(
-      "CONFIG_INVALID",
-      "The output location is not writable or its file system does not support hard links",
-    );
+    throw new AppError("CONFIG_INVALID", UNUSABLE_OUTPUT_MESSAGE);
   };
 }
 

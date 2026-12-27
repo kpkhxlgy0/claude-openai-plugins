@@ -70,6 +70,16 @@ const SETUP_SENTENCES = [
   "No sound was generated and no Codex model session was started.",
 ];
 
+/**
+ * What the READMEs quote. They still give the former sentence of this code: remove
+ * the entry together with it.
+ */
+const DOCUMENTED_MESSAGES = {
+  ...ERROR_MESSAGES,
+  GENERATION_COUNT_MISMATCH:
+    "Codex made more generation calls than requested, so no audio was published",
+};
+
 /** The sentences of CONFIG_INVALID that users can do something about. */
 const CONFIG_SENTENCES = [
   "The output location is not writable or its file system does not support hard links",
@@ -292,7 +302,7 @@ for (const {
     }
     assertIncludesAll(
       section,
-      [...Object.values(ERROR_MESSAGES), ...CONFIG_SENTENCES],
+      [...Object.values(DOCUMENTED_MESSAGES), ...CONFIG_SENTENCES],
       path,
     );
   });

@@ -23294,7 +23294,7 @@ var ERROR_MESSAGES = {
   TIMEOUT: "Codex did not finish within the time limit and was stopped",
   SOUND_TOOL_NOT_CALLED: "Codex finished without making the requested Sound tool call",
   GENERATION_FAILED: "The Sound tool call did not complete successfully",
-  GENERATION_COUNT_MISMATCH: "Codex made more generation calls than requested, so no audio was published",
+  GENERATION_COUNT_MISMATCH: "Codex made a generation call that was not requested or could not be counted, so no audio was published",
   REQUEST_MISMATCH: "The generation call did not match the request exactly, so no audio was published",
   UNEXPECTED_SOUND_CALL: "Codex made a Sound tool call that was not requested, so no audio was published",
   UNEXPECTED_AGENT_ACTIVITY: "Codex used other agents, so its generation calls could not be counted and no audio was published",
@@ -23905,9 +23905,9 @@ var ORDINARY_ITEM_TYPES = /* @__PURE__ */ new Set([
   "agent_message",
   "reasoning",
   "todo_list",
-  "error",
-  "tool_call"
+  "error"
 ]);
+var SCRIPT_TOOLS = /* @__PURE__ */ new Set(["exec", "wait", "tool_search"]);
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -23977,9 +23977,17 @@ function isAgentActivity(event) {
   const item = event.item;
   return isRecord(item) && AGENT_ITEM_TYPES.has(item["type"]);
 }
+function isOrdinaryItem({
+  type,
+  tool,
+  server
+}) {
+  if (type === "tool_call") return SCRIPT_TOOLS.has(tool);
+  return ORDINARY_ITEM_TYPES.has(type) || server === SCRIPT_SERVER;
+}
 function isOtherToolActivity(event) {
   const item = event.item;
-  return isRecord(item) && !ORDINARY_ITEM_TYPES.has(item["type"]) && item["server"] !== SCRIPT_SERVER && readSoundCall(event) === void 0 && !isAgentActivity(event);
+  return isRecord(item) && !isOrdinaryItem(item) && readSoundCall(event) === void 0 && !isAgentActivity(event);
 }
 function readResultContent(result) {
   const content = isRecord(result) ? result["content"] : void 0;
@@ -24872,6 +24880,7 @@ function measurePeakDbfs(bytes, info) {
 var TEMP_PREFIX = ".gpt-audio-";
 var RANDOM_SUFFIX_BYTES = 4;
 var INVALID_INPUT_MESSAGE = "Audio tool input is invalid";
+var UNUSABLE_OUTPUT_MESSAGE = "The output location is not writable or its file system does not support hard links";
 var MAX_NAME_LENGTH = 255;
 var FORBIDDEN_ON_WINDOWS = /[<>"|?*\u0000-\u001f]|[. ]$/;
 var PROBE_NAME_BYTES = 12;
@@ -24892,7 +24901,7 @@ function assertWavOutput(output) {
 }
 function assertCreatablePath(output, platform = process.platform) {
   for (const name of output.relativePath.split("/")) {
-    if (name.length > MAX_NAME_LENGTH || platform === "win32" && FORBIDDEN_ON_WINDOWS.test(name)) {
+    if (name.length > MAX_NAME_LENGTH || (platform === "win32" ? FORBIDDEN_ON_WINDOWS.test(name) : Buffer.byteLength(name, "utf8") > MAX_NAME_LENGTH)) {
       throw new AppError2("INVALID_INPUT", INVALID_INPUT_MESSAGE);
     }
   }
@@ -24991,10 +25000,7 @@ function createOutputProbe(overrides) {
         break;
       }
     }
-    throw new AppError2(
-      "CONFIG_INVALID",
-      "The output location is not writable or its file system does not support hard links"
-    );
+    throw new AppError2("CONFIG_INVALID", UNUSABLE_OUTPUT_MESSAGE);
   };
 }
 var probeOutput = createOutputProbe();
@@ -33342,7 +33348,8 @@ var SECONDS_STEP_TOLERANCE = 1e-9;
 var OUTPUT_PATH_MAX = 1024;
 var WORKSPACE_ROOT_MAX = 4096;
 var OUTER_WHITE_SPACE = /^\s|\s$/;
-var LONG_WHITE_SPACE = /\s{4}/;
+var LONG_BLANK = /[\s\u200c\u200d\ufe0f\u2800]{4}/u;
+var TASK_ID_LINE = /^\s*Task ID:/m;
 var INVISIBLE = new RegExp("(?![\\u200c\\u200d\\ufe0f])\\p{Default_Ignorable_Code_Point}", "u");
 function hasInvisibleText(value) {
   return INVISIBLE.test(value) || [...value].some(
@@ -33356,10 +33363,12 @@ var descriptionSchema = external_exports.string().min(1).refine((value) => [...v
   error: "description must be well-formed Unicode"
 }).refine((value) => !OUTER_WHITE_SPACE.test(value), {
   error: "description must have no white space at either end"
-}).refine((value) => !LONG_WHITE_SPACE.test(value), {
-  error: "description must have no more than three white-space characters in a row"
+}).refine((value) => !LONG_BLANK.test(value), {
+  error: "description must have no more than three blank characters in a row"
 }).refine((value) => !hasInvisibleText(value), {
   error: "description must have no invisible or control characters other than line feeds"
+}).refine((value) => !TASK_ID_LINE.test(value), {
+  error: 'description must have no line that begins with "Task ID:"'
 });
 function isWholeSteps(seconds) {
   const steps = seconds * STEPS_PER_SECOND;
@@ -33387,6 +33396,22 @@ var fetchAudioResultSchema = external_exports.strictObject({
 });
 
 // src/gpt-audio/codex/audit.ts
+var RETRY_LIMIT = "exceeded retry limit, last status: ";
+var RETRY_LIMIT_STATUS = /^exceeded retry limit, last status: (\d{3})\b/;
+var RESET_TIME = /[Tt]ry again at ((?:[A-Z][a-z]{2} \d{1,2}(?:st|nd|rd|th), \d{4} )?\d{1,2}:\d{2} [AP]M)\./;
+var TURN_FAILURE_BEGINNINGS = [
+  "You\u2019ve hit your usage limit",
+  "Your workspace is out of credits.",
+  "You hit your spend cap set ",
+  "Quota exceeded. Check your plan and billing details.",
+  "To use Codex with your ChatGPT plan, upgrade to Plus: ",
+  "Selected model is at capacity.",
+  "Policy-restricted capacity is unavailable.",
+  "Flex capacity unavailable.",
+  "We\u2019re currently experiencing high demand",
+  "Codex ran out of room in the model's context window.",
+  RETRY_LIMIT
+];
 function addEvent(group, event) {
   group.events.push(event);
   if (event.phase === "completed" && group.open) {
@@ -33505,7 +33530,8 @@ function asksForTaskOnly(call, taskId) {
 }
 function reportCount({ events, exit, damagedLines }, { generationCalls }) {
   if (generationCalls > 0) return generationCalls;
-  const mayHaveMissedOne = events.length === 0 || exit.kind === "output_limit" || damagedLines > 0 || events.some(isAgentActivity) || events.some(isUncountedGeneration);
+  const mayHaveMissedOne = events.length === 0 || exit.kind === "output_limit" || damagedLines > 0 || events.some(isAgentActivity) || events.some(isUncountedGeneration) || // It may cost as much, or be a generation under a new name.
+  events.some((event) => readSoundCall(event)?.kind === "other");
   return mayHaveMissedOne ? null : 0;
 }
 function readCallFailure({ error: error51, result }) {
@@ -33515,7 +33541,16 @@ function readCallFailure({ error: error51, result }) {
 function readTurnFailure(events) {
   const error51 = events.find((event) => event.type === "turn.failed")?.["error"];
   const message = isRecord(error51) ? error51["message"] : void 0;
-  return typeof message === "string" ? message : "";
+  if (typeof message !== "string") return "";
+  const beginning = TURN_FAILURE_BEGINNINGS.find((known) => message.startsWith(known));
+  if (beginning === void 0) return "";
+  if (beginning === RETRY_LIMIT) {
+    const status = RETRY_LIMIT_STATUS.exec(message)?.[1];
+    return status === void 0 ? "exceeded retry limit" : `${RETRY_LIMIT}${status}`;
+  }
+  const reason = beginning.replace(/:?\s*$/, "");
+  const time3 = RESET_TIME.exec(message)?.[1];
+  return time3 === void 0 ? reason : `${reason} (try again at ${time3})`;
 }
 function readDetail(events, requested) {
   const callFailure = requested?.status === "failed" ? readCallFailure(requested) : "";
@@ -33890,6 +33925,12 @@ var Job = class {
     this.#outputPath ??= makeDefaultOutputPath(now(), randomBytes4);
     const output = await paths.resolveOutput(this.#outputPath, workspaceRoot);
     assertSafePathText(output.relativePath);
+    if (hasInvisibleText(output.relativePath)) {
+      throw new AppError2(
+        "PATH_OUTSIDE_WORKSPACE",
+        "Path must not contain invisible characters"
+      );
+    }
     assertCreatablePath(output);
     assertWavOutput(output);
     await findExistingParent(output);
@@ -33941,7 +33982,10 @@ var Job = class {
     this.#codexVersion = version2;
     if (loginMethod !== "chatgpt") throw audioError("CODEX_LOGIN_REQUIRED");
     signal?.throwIfAborted();
-    await this.#probeOutput(output);
+    await giveUpOn(this.#probeOutput(output), signal, {
+      ms: codexLimitMs,
+      error: new AppError2("CONFIG_INVALID", UNUSABLE_OUTPUT_MESSAGE)
+    });
     signal?.throwIfAborted();
     const directory = await makeTempDir();
     let delivery;
@@ -34061,7 +34105,7 @@ var Job = class {
     return (event) => {
       const soundCall = readSoundCall(event);
       const byAgent = isAgentActivity(event);
-      mayHaveMissedOne ||= byAgent || isUncountedGeneration(event);
+      mayHaveMissedOne ||= byAgent || isUncountedGeneration(event) || soundCall?.kind === "other";
       let snapshot = last;
       if (soundCall !== void 0 || byAgent) {
         relevant.push(event);
@@ -34358,14 +34402,14 @@ var RECENT_RUNS_RULES = [
 var STATUS_DESCRIPTION = [
   "Report how Codex is set up, the workspace roots and what the last runs did.",
   "Generates nothing and starts no Codex run, so it costs no quota.",
-  "In recent_runs, the outcome unknown means that the run is still going or was interrupted, and generation_calls null means that it may have spent quota.",
+  "In recent_runs, the outcome unknown means that the run is still going or was interrupted, and generation_calls null (shown as unknown in the text) means that it may have spent quota.",
   RECENT_RUNS_RULES
 ].join(" ");
 var GENERATE_DESCRIPTION = [
   "Have Codex generate one sound with the Sound tool of the user's ChatGPT plan and save it as a new WAV file.",
   "Every call asks for exactly one generation, which spends the user's quota, so get the user's consent to this particular call first.",
   "Never repeat a call because it failed or was interrupted, and get the user's consent again before sending a corrected call.",
-  "In the result, generation_calls is the number of generation calls the server saw Codex make: 0 means that none was seen, which is certain only if the call was refused before Codex started, because after a run that failed, timed out or was cancelled a generation may still have been made; 1 means that one was requested, so treat it as charged whether or not a file was saved; more than 1 means that quota may have been spent more than once; null means that the calls could not be counted.",
+  "In the result, generation_calls is the number of generation calls the server saw Codex make: 0 means that none was seen, which is certain only if the call was refused before Codex started, because after a run that failed, timed out or was cancelled a generation may still have been made; 1 means that one was requested, so treat it as charged whether or not a file was saved; more than 1 means that quota may have been spent more than once; null (shown as unknown in the text) means that the calls could not be counted.",
   "A failed run may also contain other Sound calls, which this number leaves out and which may have cost quota.",
   "Tell the user this value as it is, and never turn null into 0.",
   "On failure, read generation_calls, task_id and recoverable in the result: if recoverable is true, the sound can still be saved with fetch_audio_result and that task_id without generating again, so offer that to the user instead of generating again, and call it only after the user agrees.",
@@ -34381,7 +34425,7 @@ var FETCH_DESCRIPTION = [
   "Save the sound of an earlier generation as a new WAV file without generating it again, for example because its download failed.",
   "Accepts only the task_id of a sound that generate_audio of this plugin has generated.",
   "Spends no Sound generation, but starts one Codex run, which counts toward Codex usage; whether it counts toward the Sound allowance is not visible, so tell the user both and call it only after the user agrees.",
-  "In its result, generation_calls is normally 0; a higher number means that Codex made a generation it was not asked for, and null means that the calls could not be counted.",
+  "In its result, generation_calls is normally 0; a higher number means that Codex made a generation it was not asked for, and null (shown as unknown in the text) means that the calls could not be counted.",
   RECENT_RUNS_RULES,
   `Input: ${OUTPUT_RULES}`
 ].join(" ");
@@ -34608,6 +34652,7 @@ function createAudioServer(dependencies) {
         rootCount: context.roots.list().length
       });
     } catch (error51) {
+      synchronizationStarted = false;
       await context.roots.replace([]);
       logger2.log("server_error", {
         phase: "roots",

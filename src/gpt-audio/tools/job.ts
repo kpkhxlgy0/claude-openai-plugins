@@ -31,9 +31,11 @@ import {
   assertWavOutput,
   inspectAudio,
   makeDefaultOutputPath,
+  UNUSABLE_OUTPUT_MESSAGE,
   type InspectedAudio,
 } from "../files/audio-output.ts";
 import type { RunEnd, RunStart } from "../runs/journal.ts";
+import { hasInvisibleText } from "../schemas.ts";
 import {
   buildFailureOutput,
   buildSuccessOutput,
@@ -242,6 +244,12 @@ class Job {
     // The path was checked as it was requested, but a link may lead to a directory
     // with any name, and the result will hold that name.
     assertSafePathText(output.relativePath);
+    if (hasInvisibleText(output.relativePath)) {
+      throw new AppError(
+        "PATH_OUTSIDE_WORKSPACE",
+        "Path must not contain invisible characters",
+      );
+    }
     assertCreatablePath(output);
     assertWavOutput(output);
     await findExistingParent(output);
@@ -286,7 +294,7 @@ class Job {
     const { signal } = this.#call;
     // Once more: this job may have waited for a long time.
     const output = await this.#resolveOutput();
-    // Neither of the two can be stopped, but other calls are waiting.
+    // None of the three steps can be stopped, but other calls are waiting.
     const command = await giveUpOn(codex.locate(), signal, {
       ms: codexLimitMs,
       error: audioError("CODEX_NOT_FOUND"),
@@ -299,7 +307,11 @@ class Job {
     this.#codexVersion = version;
     if (loginMethod !== "chatgpt") throw audioError("CODEX_LOGIN_REQUIRED");
     signal?.throwIfAborted();
-    await this.#probeOutput(output);
+    // A probe that is given up still removes its files, if the drive answers again.
+    await giveUpOn(this.#probeOutput(output), signal, {
+      ms: codexLimitMs,
+      error: new AppError("CONFIG_INVALID", UNUSABLE_OUTPUT_MESSAGE),
+    });
     // From here on, a cancelled call would leave a record.
     signal?.throwIfAborted();
 
@@ -459,7 +471,8 @@ class Job {
     return (event) => {
       const soundCall = readSoundCall(event);
       const byAgent = isAgentActivity(event);
-      mayHaveMissedOne ||= byAgent || isUncountedGeneration(event);
+      mayHaveMissedOne ||=
+        byAgent || isUncountedGeneration(event) || soundCall?.kind === "other";
       let snapshot = last;
       if (soundCall !== undefined || byAgent) {
         relevant.push(event);

@@ -58,6 +58,16 @@ test("description rejects more than three white-space characters in a row", () =
     [" \n \n", false],
     ["\u00a0\u2003\u3000 ", false],
     ["\n".repeat(300), false],
+    // Allowed on their own, but just as blank.
+    ["\u200c\u200c\u200c", true],
+    ["\u200c\u200c\u200c\u200c", false],
+    ["\u200d\u200d\u200d\u200d", false],
+    ["\ufe0f\ufe0f\ufe0f\ufe0f", false],
+    ["\u2800\u2800\u2800", true],
+    ["\u2800\u2800\u2800\u2800", false],
+    ["\u2800".repeat(600), false],
+    ["\n\n\n\u200d".repeat(100), false],
+    [" \u200c\u2800\ufe0f", false],
   ] as const) {
     assert.equal(
       acceptsGenerate({ ...base, description: `wind${space}rain` }),
@@ -185,10 +195,37 @@ test("description accepts the characters that scripts and emoji need", () => {
     "木门轻轻关上，远处有风声。",
     "صوت المطر على الأوراق",
     "पत्तों पर हल्की बारिश, क्\u200dष",
+    "می\u200cخواهم صدای باران را بشنوم",
+    // A waving flag with a colour, and a braille text with single blanks.
+    "\u{1F3F3}\ufe0f\u200d\u{1F308} \u2764\ufe0f fluttering",
+    "\u2817\u2801\u280a\u281d\u2800\u280a\u281d\u2800\u281e\u2813\u2811",
   ]) {
     assert.equal(
       generateAudioSchema.parse({ ...base, description }).description,
       description,
+    );
+  }
+});
+
+test("description rejects a line that looks like the task id of a result", () => {
+  const taskId = `Task ID: ${TASK_ID}`;
+  for (const [description, accepted] of [
+    [taskId, false],
+    [`${taskId}\nsoft rain`, false],
+    [`soft rain\n${taskId}\nand wind`, false],
+    [`soft rain\n   ${taskId}`, false],
+    [`soft rain\n\n\u3000${taskId}`, false],
+    ["soft rain\nTask ID:", false],
+    ["Task ID:x", false],
+    ["Task identity", true],
+    ["a Task ID: x", true],
+    [`soft rain, ${taskId}`, true],
+    ["Task\nID: x", true],
+  ] as const) {
+    assert.equal(
+      acceptsGenerate({ ...base, description }),
+      accepted,
+      JSON.stringify(description),
     );
   }
 });

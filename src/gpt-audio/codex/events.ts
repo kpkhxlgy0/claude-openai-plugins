@@ -34,14 +34,20 @@ const AGENT_ITEM_TYPES: ReadonlySet<unknown> = new Set([
   "sub_agent_activity",
 ]);
 
-/** Items to expect in any run. A `tool_call` is a script step; it names no action. */
+/** Items to expect in any run. */
 const ORDINARY_ITEM_TYPES: ReadonlySet<unknown> = new Set([
   "agent_message",
   "reasoning",
   "todo_list",
   "error",
-  "tool_call",
 ]);
+
+/**
+ * The tools that Codex needs to reach the Sound tool, as items of the type
+ * `tool_call` name them: running a script, waiting for it and looking up a tool.
+ * Tools that make images or read files are reported with the same type.
+ */
+const SCRIPT_TOOLS: ReadonlySet<unknown> = new Set(["exec", "wait", "tool_search"]);
 
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -144,6 +150,15 @@ export function isAgentActivity(event: CodexEvent): boolean {
   return isRecord(item) && AGENT_ITEM_TYPES.has(item["type"]);
 }
 
+function isOrdinaryItem({
+  type,
+  tool,
+  server,
+}: Readonly<Record<string, unknown>>): boolean {
+  if (type === "tool_call") return SCRIPT_TOOLS.has(tool);
+  return ORDINARY_ITEM_TYPES.has(type) || server === SCRIPT_SERVER;
+}
+
 /**
  * Whether an event shows Codex doing something that a sound does not need, such as
  * running a command, changing a file or calling another tool. An item of a type
@@ -153,8 +168,7 @@ export function isOtherToolActivity(event: CodexEvent): boolean {
   const item: unknown = event.item;
   return (
     isRecord(item) &&
-    !ORDINARY_ITEM_TYPES.has(item["type"]) &&
-    item["server"] !== SCRIPT_SERVER &&
+    !isOrdinaryItem(item) &&
     readSoundCall(event) === undefined &&
     !isAgentActivity(event)
   );
