@@ -16,11 +16,11 @@ What the plugin guarantees:
 
 - It never retries automatically. One Codex run takes place at a time in each server process, and it is stopped after 15 minutes.
 - What would keep a sound from being saved is checked before Codex starts, as far as that is possible: the output path and its names, whether something exists there already, and whether the location can be written to and supports hard links.
-- A description that holds invisible characters or long runs of white space is refused, so that the user sees all of what is approved.
+- A description that holds invisible characters or a long run of blank characters is refused, so that the user sees all of what is approved. So is one with a line that looks like the task ID of a result.
 - Every audio result reports the number of generation calls that the server saw, or that they could not be counted.
 - It checks the event stream of Codex before it saves anything. If the run was not exactly the one generation that was requested, or the one fetch, no file is saved.
 - Results carry warnings, also those of failed calls. `OTHER_TOOL_ACTIVITY` says that Codex also used something other than the Sound tool, as far as the server can see that.
-- What Codex's model writes never gets into a result. `codex_message` is the reason that the Sound tool or the Codex CLI gave for a failure.
+- What Codex's model writes never gets into a result. `codex_message` is the reason that the Sound tool gave for a failed call, or a known message of the Codex CLI in fixed words.
 - The file holds the bytes that the Sound tool delivered, is saved inside an approved workspace root, and never replaces an existing file.
 - Each run is recorded in the plugin's data directory while it is going on, so an interrupted run can still be looked up. The run journal keeps the most recent 200 runs. A run is shown as recoverable only until its sound has been saved.
 - The log and the run journal hold no descriptions, paths, download links, or account data.

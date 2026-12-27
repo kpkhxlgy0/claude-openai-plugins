@@ -42,7 +42,7 @@ claude plugin install gpt-audio@kpk-plugins
 
 - **Node.js 20 或更高版本**，并且在 Claude Desktop Code 看得到的 PATH 里。插件直接启动预先打好的 `dist/server.mjs`，不需要 `node_modules`，也不运行 npm 或 npx。
 - **Codex 命令行，并且用付费 ChatGPT 套餐登录。** 官方说明：[怎么安装](https://learn.chatgpt.com/docs/codex/cli)、[怎么登录](https://learn.chatgpt.com/docs/auth)。用 API 密钥登录的 Codex 不能用：调用会在 Codex 开始运行之前被拒绝，报 `CODEX_LOGIN_REQUIRED`。插件不替你安装 Codex，不替你登录，也不改它的配置。
-- **项目文件夹要能写入，所在的磁盘要支持硬链接。** exFAT 和 FAT32 不支持硬链接，插件没法把文件存到那里。服务会在启动 Codex 之前先试一次。试不成，调用就被拒绝，报 `CONFIG_INVALID: The output location is not writable or its file system does not support hard links`，不会生成。
+- **项目文件夹要能写入，所在的磁盘要支持硬链接。** exFAT 和 FAT32 不支持硬链接，插件没法把文件存到那里。服务会在启动 Codex 之前先试一次。试不成，或者磁盘 20 秒内没有响应，调用就被拒绝，报 `CONFIG_INVALID: The output location is not writable or its file system does not support hard links`，不会生成。
 
 插件是对着 Codex 命令行 0.180.0 开发的。别的版本不会被拒绝，但结果会带上 `CODEX_VERSION_UNTESTED` 警告。
 
@@ -94,8 +94,8 @@ Claude Desktop 本身不提供这个配置界面。请在交互式的 Claude Cod
 | `output_path` | 可选；相对于工作区根目录的路径，以 `.wav` 结尾；那里不能已经有东西；规则见下 |
 | `workspace_root` | 有多个已批准的工作区根目录时才需要，用来选其中一个 |
 
-- `description` 的开头和结尾不许有空白，中间不许连着出现四个或更多空白字符，也不许有换行以外的控制字符和看不见的字符。零宽连接符和表情符号用的变体选择符可以有。少数旗帜表情（比如苏格兰旗）里有看不见的字符，会被拒绝。
-- `output_path` 最多 1024 个字符，其中每一段最多 255 个。不许有 `..`、冒号，也不许用 `CON` 这类 Windows 设备名。在 Windows 上，每一段里都不许有 `< > " | ? *`，也不许以点或空格结尾。
+- `description` 的开头和结尾不许有空白，也不许有换行以外的控制字符和看不见的字符。零宽连接符和表情符号用的变体选择符可以有。少数旗帜表情（比如苏格兰旗）里有看不见的字符，会被拒绝。空的字符最多连着出现三个；空白、零宽连接符、变体选择符和空的盲文字符都算空的字符。不许有以 `Task ID:` 开头的行，因为结果就是用这样的行写明任务编号的。
+- `output_path` 最多 1024 个字符，其中每一段最多 255 个。在 macOS 和 Linux 上，每一段按 UTF-8 算还不能超过 255 个字节，大约是 80 个汉字。路径里不许有 `..`、冒号、`CON` 这类 Windows 设备名，也不许有看不见的字符，零宽连接符和表情符号用的变体选择符除外。如果有链接通到别的文件夹，那个文件夹的真实名字也要符合这些规则。在 Windows 上，每一段里都不许有 `< > " | ? *`，也不许以点或空格结尾。
 
 参数不合规则，调用会在启动 Codex 之前被拒绝。不给 `output_path` 时，文件存成 `.claude/generated-audio/gpt-audio/<UTC 日期和时间>-<随机字符>.wav`。
 
@@ -107,7 +107,7 @@ Claude Desktop 本身不提供这个配置界面。请在交互式的 Claude Cod
 - `DURATION_MISMATCH`：实际长度和要求的相差超过 0.05 秒。
 - `TEMP_CLEANUP_PENDING`：有临时文件或临时目录还没能删掉。
 - `CODEX_VERSION_UNTESTED`：Codex 的版本不是开发插件时用的那个。读不出版本时，成功的结果也会带它，失败的结果不带。
-- `OTHER_TOOL_ACTIVITY`：这次运行里，Codex 还用了 Sound 以外的东西，比如运行命令、搜索网页，或者用了别的应用。插件不说明是哪一种。这个警告[不可能报全](#插件防不住什么)。
+- `OTHER_TOOL_ACTIVITY`：这次运行里，Codex 还用了 Sound 以外的东西，比如运行命令、搜索网页、生成或查看图片，或者用了别的应用。插件不说明是哪一种。没有这个警告，也不能证明什么，原因见[下文](#插件防不住什么)。
 
 ### `fetch_audio_result`
 
@@ -141,6 +141,7 @@ Claude Desktop 本身不提供这个配置界面。请在交互式的 Claude Cod
 
 - Codex 启动了，但什么都没读到。
 - Codex 用了子代理，子代理的调用不一定都看得到。
+- Codex 调用了别的 Sound 工具。
 - Codex 的输出有一行是坏的，或者输出太长。被取消的运行不查这一项。
 - 输出里提到了生成工具，但名字的写法服务不认识。
 - 在 `recent_runs` 里：这次运行还没结束，或者服务在记下生成之前就结束了。
@@ -149,7 +150,7 @@ Claude Desktop 本身不提供这个配置界面。请在交互式的 Claude Cod
 
 `fetch_audio_result` 的正常值是 `0`。比 0 大，说明只让 Codex 取回结果，它却又生成了。`null` 表示数不出来。
 
-这里只数生成工具的调用。任何一次失败的运行里都可能还有别的 Sound 调用，比如把一段声音接长；那些调用也可能花了额度。报 `UNEXPECTED_SOUND_CALL` 时，确定有过这样的调用。报别的错误，也不能排除。
+这里只数生成工具的调用。任何一次失败的运行里都可能还有别的 Sound 调用，比如把一段声音接长；那些调用也可能花了额度。报 `UNEXPECTED_SOUND_CALL` 时，确定有过这样的调用。报别的错误，也不能排除。如果值是 `0`，服务也没有看到这样的调用；只有查询结果的那种调用可能例外。
 
 ### 文件没到手时
 
@@ -224,13 +225,14 @@ Sound 以外的工具调用，插件不阻止。服务看得到的，会用 `OTH
 记录：
 
 - 日志和运行记录里没有描述、路径、下载链接和账号信息。每次运行记的是：时间、工具、长度、种子、描述的 SHA-256、任务编号、次数、成功还是哪种错误，以及文件的大小和 SHA-256。
-- 结果里没有下载链接。`codex_message` 是 Sound 工具或 Codex 命令行给出的失败原因。它绝不是 Codex 的模型写的话；没有给出原因时，它是 `null`。它会截到 1000 个字符，并去掉链接。请把它当作不可信的文字，它可能重复你的描述。
+- 结果里没有下载链接。
+- `codex_message` 写的是失败的原因。如果是要求的那次 Sound 调用失败了，它是 Sound 工具给的文字。如果是整个运行失败了，插件认得 Codex 命令行 0.180.0 的几种说明，比如用量到了上限，或者模型太忙。插件用固定的英文句子写出来，可能的话还带上什么时候可以再试，或者 HTTP 状态码。其他情况都是 `null`；别的版本的命令行换了说法，也是 `null`。它绝不是 Codex 的模型写的话。它会截到 1000 个字符，并去掉链接。请把它当作不可信的文字，它可能重复你的描述。
 
 ## 插件防不住什么
 
 - **Codex 能读你的文件。** 它是一个通用的智能体程序，有你的权限。运行期间，你能读的文件它都能读，读到的内容会发给 OpenAI。只读沙箱只管它运行的命令。你连到 ChatGPT 的应用、在 Codex 里配置的 MCP 服务，以及网页搜索，都不受沙箱限制。
 - **描述可能被人利用。** 调用插件的一方能加进 Codex 指令里的文字，只有描述。所以要先给你看过、等你同意，也所以不许有看不见的字符。同意之前，请读一遍描述。
-- **`OTHER_TOOL_ACTIVITY` 不可能报全。** 它表示服务看到 Codex 用了 Sound 以外的东西。但是每次运行里，Codex 都要执行几步脚本，去读 Sound 工具自己的说明。这些步骤不管有没有害，在输出里看起来都一样，所以插件不报告它们。
+- **`OTHER_TOOL_ACTIVITY` 不可能报全。** 它表示服务看到 Codex 用了 Sound 以外的东西。但是每次运行里，Codex 都要执行几步脚本，去找 Sound 工具、读它的说明。这些步骤不管有没有害，在输出里看起来都一样，所以插件不报告它们。没有这个警告，也不能证明什么。
 - **能限制付费生成的，只有你的同意。** 请保留 `generate_audio` 的批准提示。如果你永久允许了这个工具，就没有别的东西能限制付费生成了。
 - **你的环境变量和 Codex 设置对运行有效。** 除了 `CODEX_API_KEY`，你的环境变量都会传给它。你在 Codex 里的用户级配置和指令也照样生效。上级目录里的项目指令已经关掉。
 - **服务被强行结束时，停不掉 Codex。** 正在进行的 Codex 运行仍然可能完成一次付费的生成。之后请查看 `get_status`。
@@ -246,28 +248,28 @@ Sound 以外的工具调用，插件不阻止。服务看得到的，会用 `OTH
 - **`CONFIG_INVALID`** 有三种原因。不管哪种，这次调用都没有生成；你想取回的声音也没有丢。
   - 说明里提到 Codex 或 `codex_path`：从填写的或找到的路径启动不了 Codex。请改正 `codex_path`。
   - `The plugin data directory is not writable` 或 `The run journal could not be read`：请修好[数据目录](#运行记录和它的局限)，或者里面的 `runs.jsonl` 文件。
-  - `The output location is not writable or its file system does not support hard links`：插件没法把文件存到那里。让文件夹可以写入，或者换用另一个磁盘上的项目。再调用一次没有用。
+  - `The output location is not writable or its file system does not support hard links`：插件没法把文件存到那里，或者磁盘 20 秒内没有响应。让文件夹可以写入，或者换用另一个磁盘上的项目。原因排除以后，再调用才有用。
 - **`invalid_settings` 不为空：** Claude Code 传来的值不是绝对路径。`GPT_AUDIO_WORKSPACE_ROOT` 是项目目录，`GPT_AUDIO_PLUGIN_DATA` 是数据目录。这两项不由你设置；请重启 Claude Desktop。
 - **`journal_readable: false`：** 运行记录读不了。这时 `recent_runs` 是空的，但不表示没运行过，也不表示没花额度。这个文件是[数据目录](#运行记录和它的局限)里的 `runs.jsonl`。
 - **`INVALID_INPUT`**（`Audio tool input is invalid` 或 `Output filename extension must be .wav`）：有参数不符合[工具](#工具)一节的规则。Codex 没有启动。
 - **`PATH_OUTSIDE_WORKSPACE`**（说明里写着路径哪里不对）：输出路径通到了项目外面，或者含有不允许的内容。生成已经花了额度之后也可能报它：运行期间，目标或者路上的某个文件夹变了。如果 `recoverable` 是 `true`，就把声音取到别的路径。
 - **`OUTPUT_EXISTS`**（`Output path already exists`）：换一个路径。如果文件是在 Codex 运行期间出现的，这次生成已经花了额度：把它取到别的路径。
-- **`WORKSPACE_ROOT_REQUIRED`**（`No approved workspace root is configured` 或 `Multiple workspace roots require an explicit approved selector`）：打开一个项目，并为它启用插件。如果有多个已批准的根目录，调用时要用 `workspace_root` 指明一个。如果项目开着，却还是一个根目录都没有，说明插件没能读到这份列表，请重启 Claude Desktop。如果项目是在运行期间关掉的，这次生成可能已经花了额度，请看 `recoverable`。
+- **`WORKSPACE_ROOT_REQUIRED`**（`No approved workspace root is configured` 或 `Multiple workspace roots require an explicit approved selector`）：打开一个项目，并为它启用插件。如果有多个已批准的根目录，调用时要用 `workspace_root` 指明一个。如果项目开着，却还是一个根目录都没有，说明插件没能读到这份列表。再试一次，下一次调用可能会重新读取。还是不行，就重启 Claude Desktop。如果项目是在运行期间关掉的，这次生成可能已经花了额度，请看 `recoverable`。
 - **`RATE_LIMITED`**（`Too many audio requests are already queued`）：已经有 8 个调用在排队。这一个没有启动。
 - **`INTERNAL_ERROR`**（比如 `An unexpected error occurred` 或 `Output file could not be published`）：出了没有料到的问题。它可能发生在生成已经花了额度之后，比如磁盘满了，或者文件夹变得不能写入。先看 `generation_calls`、`task_id` 和 `recoverable`，排除原因，然后重新取回这个声音，存到同一个项目，或者另一个磁盘上的项目。
-- **`SOUND_TOOL_NOT_CALLED`**（`Codex finished without making the requested Sound tool call`）：你的账号可能没有 Sound 工具。
+- **`SOUND_TOOL_NOT_CALLED`**（`Codex finished without making the requested Sound tool call`）：你的账号可能没有 Sound 工具。如果 `generation_calls` 是 `null`，说明 Codex 调用的是别的 Sound 工具。
 - **`CODEX_FAILED`**（`Codex did not complete the run`）和 **`TIMEOUT`**（`Codex did not finish within the time limit and was stopped`）：先看 `generation_calls` 和 `recoverable`，再决定怎么办。`codex_message` 里可能有原因。
 - **`GENERATION_FAILED`**（`The Sound tool call did not complete successfully`）：Sound 工具拒绝了这次调用，或者没有做完。`codex_message` 里可能有原因。
 - **`OUTPUT_MISSING`**（`The Sound tool result did not include the expected audio file`）：结果里没有能用的文件，或者那是另一个任务的结果。
 - **Codex 做的和要求的不一样。** 文件没有保存。如果 `recoverable` 是 `true`，要的那个声音仍然可以取回。
-  - `GENERATION_COUNT_MISMATCH`（`Codex made more generation calls than requested, so no audio was published`）：如果可能有一次生成用的是服务不认识的工具名，报的也是它。这时 `generation_calls` 可能是 `1` 或 `null`。
+  - `GENERATION_COUNT_MISMATCH`（`Codex made a generation call that was not requested or could not be counted, so no audio was published`）：如果工具名的写法服务不认识，那次调用就数不进去。这时 `generation_calls` 是其他生成调用的次数；没有其他的，就是 `null`。
   - `REQUEST_MISMATCH`（`The generation call did not match the request exactly, so no audio was published`）
   - `UNEXPECTED_SOUND_CALL`（`Codex made a Sound tool call that was not requested, so no audio was published`）
   - `UNEXPECTED_AGENT_ACTIVITY`（`Codex used other agents, so its generation calls could not be counted and no audio was published`）
 - **`DOWNLOAD_FAILED`**（`The generated audio could not be downloaded`）：声音生成了，但下载不了。先检查网络或代理服务器，然后重新取回。
 - **`INVALID_AUDIO`**（`The downloaded file is not a supported WAV file`）：声音生成了，但插件用不了这个文件。重新取回很可能只是多花一次 Codex 运行，然后同样失败：在唯一一次直接试用里，取回的文件和第一次拿到的一个字节都不差。
 - **`TASK_NOT_RECOVERABLE`**（`This task is not recorded as one whose audio can be fetched again`）：运行记录里查不到这个任务，或者那次运行不是正好一次符合要求的生成。也可能是太久以前的任务，见[运行记录的局限](#运行记录和它的局限)。
-- **输出文件夹或它的上级文件夹里，有名为 `.gpt-audio-<hex>.tmp` 的空文件：** 服务试着存文件时被中断，留下了它。如果这样的文件不是空的，就是保存声音时留下的。没有调用在运行时，两种都可以删除。
+- **输出文件夹或它的上级文件夹里，有名为 `.gpt-audio-<hex>.tmp` 的空文件：** 服务检查那里能不能存文件时留下的。如果是调用被取消了，或者磁盘没有响应，那么磁盘恢复以后，服务还会把它删掉；如果服务在这之前就结束了，它会一直留着。如果这样的文件不是空的，就是保存声音时留下的。没有调用在运行时，两种都可以删除。
 - **数据目录里有名为 `.runs-<hex>.tmp` 的文件：** 这是整理运行记录时被中断留下的，可以放心删除。
 - **服务启动不了：** 确认 Claude Desktop Code 看得到的 PATH 里有 Node.js 20 或更高版本，并且项目已启用插件。然后重启 Claude Desktop，或者新建一个 Desktop Local 会话。
 
@@ -299,9 +301,9 @@ claude plugin validate plugins/gpt-audio --strict
 
 测过的（都只在 Windows 上，用 Node.js 26）：
 
-- `npm test` 运行了 1093 个测试，本仓库两个插件的都在内。其中一个跳过了，因为它是给别的系统用的；其余全部通过。检查 Claude Code 能不能连上插件的 4 个测试（`npm run test:host`）和打包校验也通过了。
-- 测试覆盖了三个工具、对 Codex 输出的检查、从本机测试服务器下载，以及运行记录。需要 Codex 的地方，用的是假的 Codex。这类测试如果要单独启动服务，启动的是源码，不是打好的包。
-- 打好的包只在没有 Codex 的情况下启动过：它列出了自己的工具，回答了 `get_status`，Claude Code 也连上了它。
+- 本仓库的测试、打包校验和 `claude plugin validate` 都通过了。有一个给别的系统用的测试跳过了。
+- 测试覆盖了三个工具、对 Codex 输出的检查、从本机测试服务器下载、WAV 检查、保存文件、运行记录、时限和取消。需要 Codex 的地方，用的是假的 Codex。这类测试如果要单独启动服务，启动的是源码，不是打好的包。
+- 打好的包只在没有 Codex 的情况下启动过：它列出了自己的工具，回答了 `get_status`，Claude Code 也连上了它（`npm run test:host`）。
 
 用真的 Codex 命令行 0.180.0 试过的（直接用，没有经过本插件）：
 
@@ -312,7 +314,7 @@ claude plugin validate plugins/gpt-audio --strict
 
 - Node.js 20（声明的最低版本），以及 26 以外的其他版本
 - macOS 和 Linux
-- 真的不支持硬链接的磁盘；测试里只是模拟
+- 真的不支持硬链接的磁盘，或者真的没有响应的磁盘；测试里只是模拟
 - 用 npm 安装、以 `.cmd` 文件启动的 Codex 命令行；只用假的启动文件测过
 - 要走代理服务器的网络
 - 0.180.0 以外的 Codex 命令行版本
@@ -322,7 +324,7 @@ claude plugin validate plugins/gpt-audio --strict
 - Codex 在一段脚本里连续调用几次生成时，每次调用会不会都出现在输出里。如果不会，`generation_calls` 就会偏少
 - 超过 90 秒的声音会是什么样，虽然 `seconds` 最多可以填 180
 - 生成要排队时，Sound 工具会回答什么。插件按假定的格式读取
-- Sound 调用失败时，Codex 用什么形式转达原因。插件按 Codex 公开的事件类型读取
+- Sound 调用失败，或者整个运行失败时，Codex 用什么形式转达原因。插件按 Codex 公开的事件类型读取
 - 被限流时，Codex 会报告什么
 
 ## 许可证

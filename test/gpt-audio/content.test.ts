@@ -49,6 +49,9 @@ const PRIMARY_SKILL_SENTENCES = [
   "If a result carries OTHER_TOOL_ACTIVITY, tell the user that Codex also used tools other than Sound during the run, and that the plugin cannot say which.",
   "`codex_message` is the reason that the Sound tool or the Codex CLI gave for the failure, never something that Codex's model wrote.",
   "If `journal_readable` is false, `recent_runs` is empty because the record could not be read, not because nothing ran.",
+  "Codex may have used other agents or called another Sound tool.",
+  "If this warning is missing, that proves nothing.",
+  "No line may begin with `Task ID:`.",
 ];
 
 const RESULT_SKILL_SENTENCES = [
@@ -60,6 +63,7 @@ const RESULT_SKILL_SENTENCES = [
   "`0` means that no generation call was seen; it proves that nothing was generated only if Codex never started.",
   "A fetch starts one Codex run, which counts toward Codex usage; whether it counts toward the Sound allowance is not visible. Tell the user both before the user agrees.",
   "`OTHER_TOOL_ACTIVITY`: Codex also used tools other than Sound during the run.",
+  "The absence of a warning does not prove that Codex did nothing else.",
   "`codex_message` is the reason that the Sound tool or the Codex CLI gave for the failure, never something that Codex's model wrote.",
 ];
 
@@ -69,16 +73,6 @@ const SETUP_SENTENCES = [
   "Fetching starts one Codex run, which counts toward Codex usage; whether it counts toward the Sound allowance is not visible.",
   "No sound was generated and no Codex model session was started.",
 ];
-
-/**
- * What the READMEs quote. They still give the former sentence of this code: remove
- * the entry together with it.
- */
-const DOCUMENTED_MESSAGES = {
-  ...ERROR_MESSAGES,
-  GENERATION_COUNT_MISMATCH:
-    "Codex made more generation calls than requested, so no audio was published",
-};
 
 /** The sentences of CONFIG_INVALID that users can do something about. */
 const CONFIG_SENTENCES = [
@@ -127,6 +121,9 @@ const READMES = [
       "exFAT and FAT32 do not support hard links",
       "It is never something that Codex's model wrote",
       "- `OTHER_TOOL_ACTIVITY`:",
+      "If this warning is missing, that proves nothing.",
+      "- Codex called another Sound tool.",
+      "No line may begin with `Task ID:`",
     ],
     verification: {
       heading: "Verification status",
@@ -164,6 +161,9 @@ const READMES = [
       "exFAT 和 FAT32 不支持硬链接",
       "它绝不是 Codex 的模型写的话",
       "- `OTHER_TOOL_ACTIVITY`：",
+      "没有这个警告，也不能证明什么。",
+      "- Codex 调用了别的 Sound 工具。",
+      "不许有以 `Task ID:` 开头的行",
     ],
     verification: {
       heading: "验证情况",
@@ -302,7 +302,7 @@ for (const {
     }
     assertIncludesAll(
       section,
-      [...Object.values(DOCUMENTED_MESSAGES), ...CONFIG_SENTENCES],
+      [...Object.values(ERROR_MESSAGES), ...CONFIG_SENTENCES],
       path,
     );
   });
