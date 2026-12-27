@@ -33,6 +33,6 @@ Codex is a general agent that runs with the user's rights. The README lists what
 - All of this was run on Windows with Node.js 26 only. Not run: Node.js 20, macOS, Linux, a drive without hard links, a Codex CLI installed by npm as a `.cmd` launcher, and a network that needs a proxy.
 - The event check was developed against Codex CLI 0.180.0.
 - Two options tell Codex to ignore project instructions in parent directories. Codex CLI 0.180.0 accepted them in a run that generated nothing; whether they work has not been verified.
-- More is unverified, such as the Sound tool under these two options, the answer to a queued generation, and the format of a failure text. See "Verification status" in the README.
+- More is unverified, such as the answer to a queued generation and the format of a failure text. See "Verification status" in the README.
 
-No live generation has been run through this plugin yet.
+Live generation verified on 2026-12-27: one generation of 1 second and one fetch of the same sound through the installed plugin, on Windows with Codex CLI 0.180.0. Both ran with the two options above. See "Verification status" in the README.

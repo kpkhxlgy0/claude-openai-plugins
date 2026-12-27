@@ -297,21 +297,28 @@ The tests of the installed copy, the host smoke test, and the validator read the
 
 ## Verification status
 
-No live generation has been run through this plugin yet.
+Live generation verified on 2026-12-27: one generation and one fetch through the installed plugin, on Windows with Codex CLI 0.180.0.
+
+What that run showed:
+
+- The plugin was installed with Claude Code's plugin installer, and a small test client started its prebuilt server. `generate_audio` was called once, for a sound of 1 second. The server saw one generation call and saved a WAV file of 1.0 second (48 kHz, 16 bits, stereo, peak -7.6 dBFS). There were no warnings.
+- `fetch_audio_result` was then called once for the same task. The server saw no generation call and saved a second file with the same bytes.
+- In a Claude Code session, `get_status` of the installed plugin answered through Claude Code itself.
 
 What was tested, on Windows with Node.js 26 only:
 
 - The tests of this repository, the package validation, and `claude plugin validate` passed. A test that is meant for other systems was skipped.
 - The tests cover the three tools, the event check, the download from a local test server, the WAV check, saving, the run journal, time limits, and cancellation. Where a test needs Codex, a fake one stands in. If such a test starts the server as a process of its own, it uses the source code, not the prebuilt bundle.
-- The prebuilt server was started only without Codex: it listed its tools and answered `get_status`, and Claude Code connected to it (`npm run test:host`).
+- In these tests, the prebuilt server was started only without Codex: it listed its tools and answered `get_status`, and Claude Code connected to it (`npm run test:host`).
 
 What was tried with the real Codex CLI 0.180.0, directly and not through this plugin:
 
 - One generation and one fetch, during the design. The sound was 1 second long. The event check was developed from these two runs.
-- One run that generated nothing, on 2026-12-27. Codex accepted the two options that tell it to ignore project instructions. Neither their effect nor the Sound tool under them has been verified.
+- One run that generated nothing, on 2026-12-27. Codex accepted the two options that tell it to ignore project instructions. The live generation above ran with these options, so the Sound tool works with them. Whether they have their effect has not been verified.
 
 Not run so far:
 
+- a generation that Claude Code's model starts by itself; the live run used a test client
 - Node.js 20, the declared minimum, or any other version than 26
 - macOS and Linux
 - a real drive without hard links, or one that stops answering; the tests only imitate them
