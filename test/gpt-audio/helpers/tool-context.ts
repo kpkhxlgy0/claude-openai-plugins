@@ -188,6 +188,7 @@ export async function makeToolContext(
     serverVersion: "0.0.0-test",
     codexTimeoutMs: 5_000,
     heartbeatMs: 60_000,
+    codexLimitMs: 20_000,
     now: () => new Date(),
     randomBytes,
     randomSeed: () => REQUEST.seed,

@@ -37,7 +37,11 @@ import type {
   AudioSuccessOutput,
   AudioToolOutput,
 } from "../../src/gpt-audio/tools/result.ts";
-import type { JobEvent, ToolCall } from "../../src/gpt-audio/tools/types.ts";
+import type {
+  CodexGateway,
+  JobEvent,
+  ToolCall,
+} from "../../src/gpt-audio/tools/types.ts";
 import { resolvePublicationOperations } from "../../src/shared/files/atomic-publish.ts";
 import {
   envelope,
@@ -194,6 +198,26 @@ function trackedCall(): {
     reason,
     cancel: () => controller.abort(reason),
   };
+}
+
+/** One event of an item that is no Sound call. */
+function itemEvent(phase: "started" | "completed", item: object): string {
+  return JSON.stringify({ type: `item.${phase}`, item: { id: "item_9", ...item } });
+}
+
+/** The same exec, which also calls `listener` after each event. */
+function withListener(
+  exec: CodexGateway["exec"],
+  listener: () => void,
+): CodexGateway["exec"] {
+  return (options) =>
+    exec({
+      ...options,
+      onEvent: (event) => {
+        options.onEvent?.(event);
+        listener();
+      },
+    });
 }
 
 /** For a call that is awaited later: resolves with what it returns or rejects with. */
@@ -637,6 +661,30 @@ test("an unforeseen error before Codex starts is a failure like any other", asyn
       });
     });
   }
+});
+
+test("a seed that cannot be chosen is a failure like any other", async () => {
+  const overrides: ToolContextOverrides = {
+    randomSeed: () => {
+      throw new Error("unforeseen");
+    },
+  };
+  await withToolContext(overrides, async (tools) => {
+    const { description, seconds } = REQUEST;
+    const input = { description, seconds };
+    const output = await generateAudio(input, tools.context);
+    assertFailure(output, "INTERNAL_ERROR", NOTHING);
+    assert.ok(!JSON.stringify(output).includes("unforeseen"));
+    await tools.assertCodexNotStarted();
+    assert.equal(await tools.readJournal(), "");
+    await assertNothingLeft(tools);
+
+    const reason = new Error("stop");
+    await assert.rejects(
+      generateAudio(input, tools.context, { signal: AbortSignal.abort(reason) }),
+      (error) => error === reason,
+    );
+  });
 });
 
 test("an exec that rejects ends the run on record", async (t) => {
@@ -1276,6 +1324,60 @@ test("before its first event, a Codex that was started may have done anything", 
   }
 });
 
+test("a reason to cancel is not taken for a Codex that did not start", async () => {
+  const plan = { exec: { lines: [], hangAfterLines: true } };
+  await withToolContext({ ...PATIENT, plan }, async (tools) => {
+    const controller = new AbortController();
+    const reason = audioError("CODEX_FAILED");
+    const running = settle(
+      generate(tools, {}, { signal: controller.signal }),
+    );
+    await waitForCodex(tools);
+    controller.abort(reason);
+    assert.equal(await running, reason);
+    await assertRecorded(tools, "cancelled", UNKNOWN);
+  });
+});
+
+test("a cancelled call does not count what it may have missed as 0", async (t) => {
+  const agent = itemEvent("completed", { type: "collab_tool_call" });
+  const uncounted = itemEvent("completed", {
+    type: "mcp_tool_call",
+    server: "codex_apps",
+    tool: "sound.generate_audio_v2",
+  });
+  const cases: [name: string, lines: string[], knowledge: Knowledge][] = [
+    ["another agent", [agent], UNKNOWN],
+    ["a generation in an unknown spelling", [uncounted], UNKNOWN],
+    ["neither", [], NOTHING],
+    ["another agent and a generation", [agent, generationEvent("started")], BEGUN],
+    ["a generation and another agent", [generationEvent("started"), agent], BEGUN],
+  ];
+  for (const [name, events, knowledge] of cases) {
+    await t.test(name, async () => {
+      const lines = envelope(events, { completed: false });
+      const plan = { exec: { lines, hangAfterLines: true } };
+      await withToolContext({ ...PATIENT, plan }, async (tools) => {
+        const { codex } = tools.context;
+        const { call, cancel, reason } = trackedCall();
+        let seen = 0;
+        mock.method(codex, "exec", withListener(codex.exec, () => {
+          seen += 1;
+          if (seen === lines.length) cancel();
+        }));
+        await assert.rejects(
+          generate(tools, {}, call),
+          (error) => error === reason,
+        );
+        await assertRecorded(tools, "cancelled", knowledge);
+        const end = (await readRecords(tools)).at(-1);
+        assert.equal(end?.["t"], "end");
+        assert.equal(end["generation_calls"], knowledge.generation_calls);
+      });
+    });
+  }
+});
+
 test("a call that is cancelled before its run starts leaves no record", async (t) => {
   const assertNoRun = async (
     overrides: ToolContextOverrides,
@@ -1387,7 +1489,24 @@ test("a snapshot that could not be recorded during the run is recorded after it"
         refusing ? Promise.reject(new Error("refused")) : record(...args),
     );
     assertFailure(await generate(tools), "DOWNLOAD_FAILED", PAID);
-    // Without a snapshot, the journal would not let anyone fetch the sound.
+    const records = await readRecords(tools);
+    assert.deepEqual(
+      records.map((record) => record["t"]),
+      ["start", "generation", "end"],
+    );
+    assert.equal(records[1]?.["task_id"], FIXTURE_TASK_ID);
+    await assertFetchable(tools);
+  });
+});
+
+test("a paid sound can be fetched although no snapshot could be recorded", async () => {
+  const download = () => Promise.reject(audioError("DOWNLOAD_FAILED"));
+  await withToolContext({ download }, async (tools) => {
+    mock.method(tools.context.journal, "generationSnapshot", () =>
+      Promise.reject(new Error("refused")),
+    );
+    assertFailure(await generate(tools), "DOWNLOAD_FAILED", PAID);
+    await assertRecorded(tools, "DOWNLOAD_FAILED", PAID);
     await assertFetchable(tools);
   });
 });
@@ -1534,39 +1653,263 @@ test("a heartbeat is reported while Codex runs, and not after", async () => {
   });
 });
 
-test("only a failed run passes on the last message of Codex", async (t) => {
-  // One space and 21,845 characters of three bytes each fill 64 KiB exactly.
-  const longBlank = ` ${"\u200b".repeat(21_845)}`;
+test("a failure passes on what the tools said, but not what the model wrote", async (t) => {
+  // A description can make the model repeat what it has read in a local file.
+  const written = "PRIVATE";
+  const said = itemEvent("completed", { type: "agent_message", text: written });
   const link = "https://" + FIXTURE_HOST + "/a.wav";
-  const cases = [
+  const turnFailed = JSON.stringify({
+    type: "turn.failed",
+    error: { message: `Usage limit.\nSee ${link}` },
+  });
+  const failedCall = generationEvent("completed", { status: "failed" });
+  const cases: {
+    name: string;
+    lines: string[];
+    code: AudioFailureOutput["code"];
+    knowledge: Knowledge;
+    expected: string | null;
+  }[] = [
     {
-      name: "cleaned",
-      lastMessage: `No tool.\nSee ${link}`,
-      expected: "No tool.\\u000ASee [link removed]",
-    },
-    {
-      name: "only its start is read",
-      lastMessage: `${longBlank}too late`,
+      name: "the model did not call the tool",
+      lines: envelope([said]),
+      code: "SOUND_TOOL_NOT_CALLED",
+      knowledge: NOTHING,
       expected: null,
     },
+    {
+      name: "the turn failed",
+      lines: envelope([said, turnFailed], { completed: false }),
+      code: "CODEX_FAILED",
+      knowledge: NOTHING,
+      expected: "Usage limit.\\u000ASee [link removed]",
+    },
+    {
+      name: "the call failed",
+      lines: envelope([generationEvent("started"), failedCall, said]),
+      code: "GENERATION_FAILED",
+      knowledge: BEGUN,
+      expected: "tool call failed",
+    },
   ];
-  for (const { name, lastMessage, expected } of cases) {
+  for (const { name, lines, code, knowledge, expected } of cases) {
     await t.test(name, async () => {
-      const plan = { exec: { lines: envelope([]), lastMessage } };
+      const plan = { exec: { lines, lastMessage: written } };
       await withToolContext({ plan }, async (tools) => {
         const output = await generate(tools);
-        assertFailure(output, "SOUND_TOOL_NOT_CALLED", NOTHING);
+        assertFailure(output, code, knowledge);
         assert.equal(output.codex_message, expected);
+        assert.ok(!JSON.stringify(output).includes(written));
       });
     });
   }
-  await t.test("not written", async () => {
-    const plan = { exec: { lines: envelope([]) } };
+});
+
+const COMMAND = itemEvent("completed", {
+  type: "command_execution",
+  command: "dir",
+  status: "completed",
+});
+
+test("a result says that Codex used other tools", async (t) => {
+  await t.test("a success, whose file is saved all the same", async () => {
+    const lines = envelope([
+      COMMAND,
+      generationEvent("started"),
+      generationEvent("completed"),
+    ]);
+    const overrides: ToolContextOverrides = {
+      plan: { exec: { lines } },
+      codex: {
+        inspect: async () => ({ version: "0.181.0", loginMethod: "chatgpt" }),
+      },
+      download: async () => makeWav({ frames: 72_000 }),
+    };
+    await withToolContext(overrides, async (tools) => {
+      const output = await generate(tools);
+      assertSuccess(output);
+      assert.deepEqual(output.warnings, [
+        "DURATION_MISMATCH",
+        "CODEX_VERSION_UNTESTED",
+        "OTHER_TOOL_ACTIVITY",
+      ]);
+      assert.equal(
+        (await readFile(output.absolute_path)).length,
+        output.size_bytes,
+      );
+    });
+  });
+  await t.test("a run that breaks a rule", async () => {
+    const plan = { exec: { lines: envelope([COMMAND]) } };
     await withToolContext({ plan }, async (tools) => {
       const output = await generate(tools);
       assertFailure(output, "SOUND_TOOL_NOT_CALLED", NOTHING);
-      assert.equal(output.codex_message, null);
+      assert.deepEqual(output.warnings, ["OTHER_TOOL_ACTIVITY"]);
     });
+  });
+  await t.test("a sound that cannot be saved", async () => {
+    const lines = envelope([
+      generationEvent("started"),
+      generationEvent("completed"),
+      COMMAND,
+    ]);
+    const overrides: ToolContextOverrides = {
+      plan: { exec: { lines } },
+      download: () => Promise.reject(audioError("DOWNLOAD_FAILED")),
+    };
+    await withToolContext(overrides, async (tools) => {
+      const output = await generate(tools);
+      assertFailure(output, "DOWNLOAD_FAILED", PAID);
+      assert.deepEqual(output.warnings, ["OTHER_TOOL_ACTIVITY"]);
+    });
+  });
+});
+
+test("a failure says that this version of Codex is untested, once it is known", async (t) => {
+  const inspectAs =
+    (version: string | null, loginMethod: LoginMethod = "chatgpt") =>
+    async () => ({ version, loginMethod });
+  const untested = "0.181.0";
+  const cases: {
+    name: string;
+    codex: ToolContextOverrides["codex"];
+    code: AudioFailureOutput["code"];
+    expected: AudioFailureOutput["warnings"];
+  }[] = [
+    {
+      name: "another version",
+      codex: { inspect: inspectAs(untested) },
+      code: "SOUND_TOOL_NOT_CALLED",
+      expected: ["CODEX_VERSION_UNTESTED", "OTHER_TOOL_ACTIVITY"],
+    },
+    {
+      name: "another version that is not signed in",
+      codex: { inspect: inspectAs(untested, "none") },
+      code: "CODEX_LOGIN_REQUIRED",
+      expected: ["CODEX_VERSION_UNTESTED"],
+    },
+    {
+      name: "the tested version",
+      codex: { inspect: inspectAs("0.180.0", "none") },
+      code: "CODEX_LOGIN_REQUIRED",
+      expected: [],
+    },
+    {
+      name: "a version that cannot be read",
+      codex: { inspect: inspectAs(null) },
+      code: "SOUND_TOOL_NOT_CALLED",
+      expected: ["OTHER_TOOL_ACTIVITY"],
+    },
+    {
+      name: "no Codex",
+      codex: { locate: () => Promise.reject(audioError("CODEX_NOT_FOUND")) },
+      code: "CODEX_NOT_FOUND",
+      expected: [],
+    },
+  ];
+  for (const { name, codex, code, expected } of cases) {
+    await t.test(name, async () => {
+      const overrides: ToolContextOverrides = {
+        plan: { exec: { lines: envelope([COMMAND]) } },
+        ...(codex === undefined ? {} : { codex }),
+      };
+      await withToolContext(overrides, async (tools) => {
+        const output = await generate(tools);
+        assertFailure(output, code, NOTHING);
+        assert.deepEqual(output.warnings, expected);
+      });
+    });
+  }
+});
+
+/** Fails instead of waiting forever if a step cannot be given up. */
+const LIMITED = { timeout: 30_000 };
+
+test("a call that is cancelled while Codex is looked up lets the next one in", LIMITED, async (t) => {
+  for (const step of ["locate", "inspect"] as const) {
+    await t.test(step, LIMITED, async () => {
+      await withToolContext({}, async (tools) => {
+        const { codex } = tools.context;
+        const mocked = mock.method(codex, step, () => new Promise(() => undefined));
+        const first = trackedCall();
+        const running = settle(
+          generate(tools, { output_path: "first.wav" }, first.call),
+        );
+        await waitFor(() => mocked.mock.callCount() === 1, `no ${step}`);
+        const second = trackedCall();
+        const waiting = generate(tools, {}, second.call);
+        await waitFor(() => second.progress.includes(WAITING), "no queue");
+        assert.equal(await tools.readJournal(), "");
+
+        mocked.mock.restore();
+        first.cancel();
+        assert.equal(await running, first.reason);
+        assertSuccess(await waiting);
+        // Only the second one is on record.
+        assert.equal((await tools.context.journal.recent(5)).length, 1);
+        assert.deepEqual(await readdir(tools.workspace), ["sounds"]);
+      });
+    });
+  }
+});
+
+test("a lookup of Codex that takes too long finds nothing", LIMITED, async () => {
+  const overrides: ToolContextOverrides = {
+    codex: { locate: () => new Promise(() => undefined) },
+    codexLimitMs: 50,
+  };
+  await withToolContext(overrides, async (tools) => {
+    const output = await generate(tools);
+    assertFailure(output, "CODEX_NOT_FOUND", NOTHING);
+    await tools.assertCodexNotStarted();
+    assert.equal(await tools.readJournal(), "");
+    await assertNothingLeft(tools);
+  });
+});
+
+test("a lookup that was given up does not start Codex later on", LIMITED, async (t) => {
+  const endings = {
+    "it finds Codex": (tools: TestToolContext) => tools.fakeCodex.command,
+    "it fails": () => {
+      throw new Error("too late");
+    },
+  };
+  for (const [name, end] of Object.entries(endings)) {
+    await t.test(name, async () => {
+      await withToolContext({}, async (tools) => {
+        const { codex } = tools.context;
+        let finish = (): void => undefined;
+        const { mock: lookups } = mock.method(codex, "locate", async () => {
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          return end(tools);
+        });
+        const { mock: inspections } = mock.method(codex, "inspect");
+        const { call, cancel, reason } = trackedCall();
+        const running = settle(generate(tools, {}, call));
+        await waitFor(() => lookups.callCount() === 1, "no lookup");
+        cancel();
+        assert.equal(await running, reason);
+        await assertNoUnhandledRejection(async () => {
+          finish();
+          await nextTurn();
+        });
+        assert.equal(inspections.callCount(), 0);
+        await tools.assertCodexNotStarted();
+        assert.equal(await tools.readJournal(), "");
+      });
+    });
+  }
+});
+
+test("a call leaves no timer behind", async () => {
+  const countTimers = (): number =>
+    process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  await withToolContext({}, async (tools) => {
+    const before = countTimers();
+    assertSuccess(await generate(tools));
+    assert.equal(countTimers(), before);
   });
 });
 

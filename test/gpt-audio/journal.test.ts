@@ -20,6 +20,7 @@ import {
   type RunEnd,
   type RunStart,
 } from "../../src/gpt-audio/runs/journal.ts";
+import { systemError, withFsMethod } from "./helpers/fs-methods.ts";
 
 const FILE_NAME = "runs.jsonl";
 const MAX_READ_BYTES = 4 * 1024 * 1024;
@@ -468,6 +469,87 @@ test("a run that was published or ended recoverable can be fetched", async (t) =
   }
 });
 
+test("an end alone shows that a run can be fetched", async (t) => {
+  const paid = { seconds: 2.5, seed: 42 };
+  const cases: Array<{
+    name: string;
+    start?: RunStart;
+    snapshot?: GenerationSnapshotEntry;
+    end: RunEnd;
+    expected: typeof paid | undefined;
+  }> = [
+    { name: "published", end: PUBLISHED, expected: paid },
+    { name: "recoverable", end: DOWNLOAD_FAILED, expected: paid },
+    {
+      name: "cancelled",
+      end: { ...DOWNLOAD_FAILED, outcome: "cancelled" },
+      expected: paid,
+    },
+    {
+      name: "with a snapshot from before the task was known",
+      snapshot: { ...FETCHABLE, taskId: null, recoverable: false },
+      end: DOWNLOAD_FAILED,
+      expected: paid,
+    },
+    {
+      name: "with a snapshot of another task",
+      snapshot: { ...FETCHABLE, taskId: OTHER_TASK_ID },
+      end: DOWNLOAD_FAILED,
+      expected: paid,
+    },
+    {
+      name: "another task",
+      end: { ...DOWNLOAD_FAILED, taskId: OTHER_TASK_ID },
+      expected: undefined,
+    },
+    {
+      name: "no task",
+      end: { ...DOWNLOAD_FAILED, taskId: null },
+      expected: undefined,
+    },
+    {
+      name: "two calls",
+      end: { ...DOWNLOAD_FAILED, generationCalls: 2 },
+      expected: undefined,
+    },
+    {
+      name: "an unknown number of calls",
+      end: { ...DOWNLOAD_FAILED, generationCalls: null },
+      expected: undefined,
+    },
+    {
+      name: "not recoverable",
+      end: { ...DOWNLOAD_FAILED, recoverable: false },
+      expected: undefined,
+    },
+    {
+      name: "a fetch",
+      start: { ...GENERATE, tool: "fetch_audio_result" },
+      end: PUBLISHED,
+      expected: undefined,
+    },
+    {
+      name: "a start without a seed",
+      start: { tool: "generate_audio", seconds: 2.5 },
+      end: PUBLISHED,
+      expected: undefined,
+    },
+  ];
+  for (const { name, start = GENERATE, snapshot, end, expected } of cases) {
+    await t.test(name, async () => {
+      await withTempDirectory(async (directory) => {
+        const journal = makeJournal(directory);
+        const run = await journal.start(start);
+        if (snapshot !== undefined) {
+          await journal.generationSnapshot(run, snapshot);
+        }
+        await journal.end(run, end);
+        assert.deepEqual(await journal.findFetchable(TASK_ID), expected);
+      });
+    });
+  }
+});
+
 test("a run that does not meet every condition cannot be fetched", async (t) => {
   interface Case {
     readonly start?: RunStart;
@@ -476,7 +558,7 @@ test("a run that does not meet every condition cannot be fetched", async (t) => 
     readonly end?: RunEnd;
   }
   const cases: Record<string, Case> = {
-    "no snapshot": { snapshot: null, end: DOWNLOAD_FAILED },
+    "no snapshot": { snapshot: null },
     "two calls": { snapshot: TWO_CALLS },
     "two calls with everything else in place": {
       snapshot: { ...FETCHABLE, generationCalls: 2 },
@@ -489,7 +571,6 @@ test("a run that does not meet every condition cannot be fetched", async (t) => 
     },
     "a snapshot with another task": {
       snapshot: { ...FETCHABLE, taskId: OTHER_TASK_ID },
-      end: DOWNLOAD_FAILED,
     },
     "an end with another task": {
       end: { ...DOWNLOAD_FAILED, taskId: OTHER_TASK_ID },
@@ -529,6 +610,60 @@ test("a run that does not meet every condition cannot be fetched", async (t) => 
       });
     });
   }
+});
+
+test("a sound that has been saved is not shown as one still to be fetched", async () => {
+  await withTempDirectory(async (directory) => {
+    const journal = makeJournal(directory);
+    const record = async (start: RunStart, end?: RunEnd): Promise<void> => {
+      const run = await journal.start(start);
+      if (end !== undefined) await journal.end(run, end);
+    };
+    const show = async (limit: number): Promise<unknown[]> =>
+      (await journal.recent(limit)).map(({ outcome, task_id, recoverable }) => [
+        outcome,
+        task_id,
+        recoverable,
+      ]);
+    const fetch: RunStart = { tool: "fetch_audio_result", taskId: TASK_ID };
+    const failedFetch: RunEnd = { ...DOWNLOAD_FAILED, generationCalls: 0 };
+
+    await record(GENERATE, DOWNLOAD_FAILED);
+    await record(GENERATE, { ...DOWNLOAD_FAILED, taskId: OTHER_TASK_ID });
+    await record(fetch, failedFetch);
+    // As long as nothing is saved, everything can be fetched.
+    assert.deepEqual(await show(5), [
+      ["DOWNLOAD_FAILED", TASK_ID, true],
+      ["DOWNLOAD_FAILED", OTHER_TASK_ID, true],
+      ["DOWNLOAD_FAILED", TASK_ID, true],
+    ]);
+
+    await record(fetch, { ...PUBLISHED, generationCalls: 0 });
+    await record(fetch, failedFetch);
+    // Interrupted.
+    await record(fetch);
+    const text = await readJournal(directory);
+    assert.deepEqual(await show(6), [
+      ["unknown", TASK_ID, false],
+      ["DOWNLOAD_FAILED", TASK_ID, false],
+      ["ok", TASK_ID, false],
+      ["DOWNLOAD_FAILED", TASK_ID, false],
+      ["DOWNLOAD_FAILED", OTHER_TASK_ID, true],
+      ["DOWNLOAD_FAILED", TASK_ID, false],
+    ]);
+    // The run that saved it counts even if it is not among those shown.
+    assert.deepEqual(await show(2), [
+      ["unknown", TASK_ID, false],
+      ["DOWNLOAD_FAILED", TASK_ID, false],
+    ]);
+
+    // Only the summary changes: the sound can still be saved to another file.
+    assert.equal(await readJournal(directory), text);
+    assert.deepEqual(await journal.findFetchable(TASK_ID), {
+      seconds: 2.5,
+      seed: 42,
+    });
+  });
 });
 
 test("recent returns the newest runs first and at most 50 of them", async () => {
@@ -728,6 +863,22 @@ test("a record after an unfinished last line is not lost", async (t) => {
       });
     });
   }
+});
+
+test("a record is not lost if nobody can tell how the file ends", async () => {
+  await withTempDirectory(async (directory) => {
+    const fragment = `${toLines(startRecord("before"))}{"v":1,"t":"gener`;
+    await writeFile(path.join(directory, FILE_NAME), fragment);
+    const journal = makeJournal(directory);
+    await withFsMethod(
+      "open",
+      () => () => Promise.reject(systemError("EACCES")),
+      () => journal.end("before", DOWNLOAD_FAILED),
+    );
+    const added = (await readJournal(directory)).slice(fragment.length);
+    assert.match(added, /^\n\{[^\n]+\}\n$/);
+    assert.equal((await journal.recent(1))[0]?.outcome, "DOWNLOAD_FAILED");
+  });
 });
 
 test("a torn snapshot does not hide the end that takes the task back", async () => {

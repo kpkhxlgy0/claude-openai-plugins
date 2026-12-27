@@ -17,7 +17,8 @@ export type AudioWarning =
   | "DURATION_MISMATCH"
   | "LOW_PEAK"
   | "TEMP_CLEANUP_PENDING"
-  | "CODEX_VERSION_UNTESTED";
+  | "CODEX_VERSION_UNTESTED"
+  | "OTHER_TOOL_ACTIVITY";
 
 export interface AudioSuccessOutput {
   relative_path: string;
@@ -45,6 +46,8 @@ export interface AudioFailureOutput {
   generation_calls: number | null;
   task_id: string | null;
   recoverable: boolean;
+  /** Only those about Codex: there is no file to warn of. */
+  warnings: AudioWarning[];
   codex_message: string | null;
 }
 
@@ -61,6 +64,7 @@ export function buildSuccessOutput(parts: {
   taskId: string;
   generationCalls: number;
   codexVersion: string | null;
+  otherToolActivity: boolean;
 }): AudioSuccessOutput {
   const { published, requestedSeconds, codexVersion } = parts;
   const { info, sha256, peakDbfs } = published.info;
@@ -75,6 +79,7 @@ export function buildSuccessOutput(parts: {
   if (codexVersion !== TESTED_CODEX_VERSION) {
     warnings.push("CODEX_VERSION_UNTESTED");
   }
+  if (parts.otherToolActivity) warnings.push("OTHER_TOOL_ACTIVITY");
 
   return {
     relative_path: published.relativePath,
@@ -105,10 +110,21 @@ export function buildFailureOutput(parts: {
   generationCalls: number | null;
   taskId: string | null;
   recoverable: boolean;
+  /** Null as long as it is not known. */
+  codexVersion?: string | null;
+  otherToolActivity?: boolean;
   /** The `detail` of the audit report; it is cleaned here. */
   codexMessage?: string | null;
 }): AudioFailureOutput {
+  const { codexVersion = null, otherToolActivity = false } = parts;
   const { code, message } = toErrorResult(parts.error);
+
+  const warnings: AudioWarning[] = [];
+  if (codexVersion !== null && codexVersion !== TESTED_CODEX_VERSION) {
+    warnings.push("CODEX_VERSION_UNTESTED");
+  }
+  if (otherToolActivity) warnings.push("OTHER_TOOL_ACTIVITY");
+
   return {
     isError: true,
     code,
@@ -116,6 +132,7 @@ export function buildFailureOutput(parts: {
     generation_calls: parts.generationCalls,
     task_id: parts.taskId,
     recoverable: parts.recoverable,
+    warnings,
     codex_message: cleanCodexMessage(parts.codexMessage),
   };
 }
@@ -160,6 +177,10 @@ export function cleanCodexMessage(
   return characters.map(escapeUnsafeCharacter).join("");
 }
 
+function warningsLine(warnings: readonly AudioWarning[]): string {
+  return `warnings: ${warnings.join(", ") || "none"}`;
+}
+
 function successText(output: AudioSuccessOutput): string {
   return [
     `relative_path: ${formatUntrustedInlineData(output.relative_path)}`,
@@ -177,7 +198,7 @@ function successText(output: AudioSuccessOutput): string {
     `task_id: ${output.task_id}`,
     `generation_calls: ${output.generation_calls}`,
     `codex_version: ${output.codex_version ?? "unknown"}`,
-    `warnings: ${output.warnings.join(", ") || "none"}`,
+    warningsLine(output.warnings),
   ].join("\n");
 }
 
@@ -188,6 +209,7 @@ function failureText(output: AudioFailureOutput): string {
     `generation_calls: ${output.generation_calls ?? "unknown"}`,
     `task_id: ${output.task_id ?? "none"}`,
     `recoverable: ${output.recoverable}`,
+    warningsLine(output.warnings),
   ];
   if (output.codex_message !== null) {
     lines.push(

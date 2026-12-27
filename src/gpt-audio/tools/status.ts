@@ -6,12 +6,6 @@ import type { CodexGateway, ToolContext } from "./types.ts";
 
 const RECENT_RUNS = 5;
 
-/**
- * For finding and inspecting Codex. The lookup has no limit of its own, and a PATH
- * entry on a drive that does not answer can take very long.
- */
-const CODEX_LIMIT_MS = 20_000;
-
 export interface StatusOutput {
   codex_found: boolean;
   codex_version: string | null;
@@ -109,7 +103,7 @@ export async function getStatus(
   options: { readonly codexLimitMs?: number } = {},
 ): Promise<StatusOutput> {
   const { codex, config, journal, roots, serverVersion } = context;
-  const { codexLimitMs = CODEX_LIMIT_MS } = options;
+  const { codexLimitMs = context.codexLimitMs } = options;
   const [codexStatus, journalStatus] = await Promise.all([
     readCodex(codex, codexLimitMs),
     readJournal(journal),

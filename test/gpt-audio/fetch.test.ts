@@ -90,7 +90,7 @@ function assertFailure(
   output: AudioToolOutput,
   code: AudioFailureOutput["code"],
   knowledge: Knowledge,
-): void {
+): asserts output is AudioFailureOutput {
   assert.ok("isError" in output, "the call did not fail");
   const { generation_calls, task_id, recoverable } = output;
   assert.deepEqual(
@@ -108,6 +108,7 @@ function assertNotRecoverable(output: AudioToolOutput, taskId: string): void {
     generation_calls: 0,
     task_id: taskId,
     recoverable: false,
+    warnings: [],
     codex_message: null,
   });
 }
@@ -224,6 +225,7 @@ test("a journal that cannot be read says nothing about the task", async () => {
         code: "CONFIG_INVALID",
         message: "CONFIG_INVALID: The run journal could not be read",
         ...FETCHABLE,
+        warnings: [],
         codex_message: null,
       });
     });
@@ -290,6 +292,7 @@ test("a place where no file can be saved is noticed, and the task stays fetchabl
           message:
             "CONFIG_INVALID: The output location is not writable or its file system does not support hard links",
           ...FETCHABLE,
+          warnings: [],
           codex_message: null,
         });
       });
@@ -375,6 +378,71 @@ test("a fetch that breaks a rule publishes nothing and can be repeated", async (
       });
     });
   }
+});
+
+test("a failed fetch passes on what the tools said, but not what the model wrote", async (t) => {
+  const written = "PRIVATE";
+  const item = { id: "item_9", type: "agent_message", text: written };
+  const said = JSON.stringify({ type: "item.completed", item });
+  const failedCall = resultEvent("completed", { status: "failed" });
+  const cases: {
+    name: string;
+    lines: string[];
+    code: AudioFailureOutput["code"];
+    expected: string | null;
+  }[] = [
+    {
+      name: "the model did not call the tool",
+      lines: envelope([said]),
+      code: "SOUND_TOOL_NOT_CALLED",
+      expected: null,
+    },
+    {
+      name: "the turn failed",
+      lines: envelope([said], { failed: true, completed: false }),
+      code: "CODEX_FAILED",
+      expected: "turn failed",
+    },
+    {
+      name: "the call failed",
+      lines: envelope([resultEvent("started"), failedCall, said]),
+      code: "GENERATION_FAILED",
+      expected: "tool call failed",
+    },
+  ];
+  await withPaidSound(async (tools) => {
+    for (const { name, lines, code, expected } of cases) {
+      await t.test(name, async () => {
+        await tools.setPlan({ exec: { lines, lastMessage: written } });
+        const output = await fetch(tools);
+        assertFailure(output, code, FETCHABLE);
+        assert.equal(output.codex_message, expected);
+        assert.ok(!JSON.stringify(output).includes(written));
+      });
+    }
+  });
+});
+
+test("a fetch says that Codex used other tools", async () => {
+  const item = { id: "item_9", type: "command_execution", command: "dir" };
+  const command = JSON.stringify({ type: "item.completed", item });
+  await withPaidSound(async (tools) => {
+    await tools.setPlan({ exec: { lines: envelope([command]) } });
+    const failure = await fetch(tools);
+    assertFailure(failure, "SOUND_TOOL_NOT_CALLED", FETCHABLE);
+    assert.deepEqual(failure.warnings, ["OTHER_TOOL_ACTIVITY"]);
+
+    const lines = envelope([
+      command,
+      resultEvent("started"),
+      resultEvent("completed"),
+    ]);
+    await tools.setPlan({ exec: { lines } });
+    const output = await fetch(tools);
+    assertSuccess(output);
+    assert.deepEqual(output.warnings, ["OTHER_TOOL_ACTIVITY"]);
+    assert.ok((await readFile(output.absolute_path)).equals(WAV));
+  });
 });
 
 test("a fetch whose download fails can be repeated", async () => {

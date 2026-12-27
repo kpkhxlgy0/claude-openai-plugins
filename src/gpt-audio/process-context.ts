@@ -16,6 +16,7 @@ import { RunJournal } from "./runs/journal.ts";
 import type { ToolContext } from "./tools/types.ts";
 
 const HEARTBEAT_MS = 30_000;
+const CODEX_LIMIT_MS = 20_000;
 
 /**
  * The context of the real server. It holds the gate that lets one Codex run at a
@@ -55,6 +56,7 @@ export function createProcessToolContext(options: {
     probeOutput,
     serverVersion,
     codexTimeoutMs: CODEX_TIMEOUT_MS,
+    codexLimitMs: CODEX_LIMIT_MS,
     heartbeatMs: HEARTBEAT_MS,
     now: () => new Date(),
     randomBytes,

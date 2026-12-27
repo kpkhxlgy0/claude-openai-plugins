@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, rm } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PublishedFile } from "../../shared/files/atomic-publish.ts";
@@ -13,6 +13,7 @@ import {
 } from "../codex/audit.ts";
 import {
   isAgentActivity,
+  isUncountedGeneration,
   readSoundCall,
   type CodexEvent,
 } from "../codex/events.ts";
@@ -39,8 +40,6 @@ import {
   type AudioToolOutput,
 } from "./result.ts";
 import type { JobEvent, ToolCall, ToolContext } from "./types.ts";
-
-const MAX_LAST_MESSAGE_BYTES = 64 * 1024;
 
 export interface JobPlan {
   readonly prompt: string;
@@ -129,19 +128,30 @@ async function findExistingParent({
   return existing;
 }
 
-/** The beginning of the file; null if it cannot be read. */
-async function readLastMessage(file: string): Promise<string | null> {
-  try {
-    const handle = await open(file, "r");
-    try {
-      const buffer = Buffer.alloc(MAX_LAST_MESSAGE_BYTES);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      return buffer.toString("utf8", 0, bytesRead);
-    } finally {
-      await handle.close();
+/**
+ * Settles like the step, unless the signal is aborted or the limit is reached first.
+ * Then nobody waits for the step any more, and what comes of it is ignored.
+ */
+async function giveUpOn<T>(
+  step: Promise<T>,
+  signal: AbortSignal | undefined,
+  limit?: { readonly ms: number; readonly error: AppError },
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  let onAbort = (): void => undefined;
+  const ended = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal?.reason);
+    if (limit !== undefined) {
+      timer = setTimeout(() => reject(limit.error), limit.ms);
     }
-  } catch {
-    return null;
+  });
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) onAbort();
+  try {
+    return await Promise.race([ended, step]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -168,8 +178,13 @@ class Job {
   /** As requested, or the default one, chosen when it is first needed. */
   #outputPath: string | undefined;
   #known: Knowledge;
-  /** Only of a run that failed. */
-  #codexMessage: string | null = null;
+  /** Null until Codex was asked, and if it gave no answer. */
+  #codexVersion: string | null = null;
+  /** Of the audit, once there is one. */
+  #report: Pick<AuditReport, "detail" | "otherToolActivity"> = {
+    detail: null,
+    otherToolActivity: false,
+  };
 
   constructor(plan: JobPlan, context: ToolContext, call: ToolCall) {
     this.#plan = plan;
@@ -193,7 +208,9 @@ class Job {
       return buildFailureOutput({
         error,
         ...this.#known,
-        codexMessage: this.#codexMessage,
+        codexVersion: this.#codexVersion,
+        otherToolActivity: this.#report.otherToolActivity,
+        codexMessage: this.#report.detail,
       });
     }
   }
@@ -265,16 +282,26 @@ class Job {
 
   /** What only one job at a time may do. */
   async #takeTurn(): Promise<AudioToolOutput> {
-    const { codex, makeTempDir } = this.#context;
+    const { codex, codexLimitMs, makeTempDir } = this.#context;
+    const { signal } = this.#call;
     // Once more: this job may have waited for a long time.
     const output = await this.#resolveOutput();
-    const command = await codex.locate();
-    const { version, loginMethod } = await codex.inspect(command);
+    // Neither of the two can be stopped, but other calls are waiting.
+    const command = await giveUpOn(codex.locate(), signal, {
+      ms: codexLimitMs,
+      error: audioError("CODEX_NOT_FOUND"),
+    });
+    signal?.throwIfAborted();
+    const { version, loginMethod } = await giveUpOn(
+      codex.inspect(command),
+      signal,
+    );
+    this.#codexVersion = version;
     if (loginMethod !== "chatgpt") throw audioError("CODEX_LOGIN_REQUIRED");
-    this.#call.signal?.throwIfAborted();
+    signal?.throwIfAborted();
     await this.#probeOutput(output);
     // From here on, a cancelled call would leave a record.
-    this.#call.signal?.throwIfAborted();
+    signal?.throwIfAborted();
 
     const directory = await makeTempDir();
     let delivery: Delivery;
@@ -296,6 +323,7 @@ class Job {
       taskId,
       generationCalls,
       codexVersion: version,
+      otherToolActivity: this.#report.otherToolActivity,
     });
   }
 
@@ -335,7 +363,6 @@ class Job {
           : toErrorResult(error).code,
         published: false,
       });
-      this.#codexMessage = await readLastMessage(lastMessagePath);
       throw error;
     }
     const { sizeBytes, info } = delivery.published;
@@ -381,10 +408,11 @@ class Job {
     this.#progress("Starting Codex");
     const stopHeartbeat = this.#startHeartbeat("Still waiting for Codex");
     const beforeStart = this.#known;
+    // Until its first event, there is no telling what Codex has done.
+    const started: Knowledge = { ...beforeStart, generationCalls: null };
     try {
       signal?.throwIfAborted();
-      // Until its first event, there is no telling what Codex has done.
-      this.#known = { ...beforeStart, generationCalls: null };
+      this.#known = started;
       return await codex.exec({
         ...files,
         prompt,
@@ -393,8 +421,13 @@ class Job {
         ...(signal === undefined ? {} : { signal }),
       });
     } catch (error) {
-      // With an AppError, exec refuses to start Codex at all.
-      if (error instanceof AppError && this.#known.generationCalls === null) {
+      // With an AppError of its own, exec has refused to start Codex or could not
+      // start it. One that is the reason of the caller says nothing about that.
+      if (
+        error instanceof AppError &&
+        error !== signal?.reason &&
+        this.#known === started
+      ) {
         this.#known = beforeStart;
       }
       throw error;
@@ -402,8 +435,8 @@ class Job {
       stopHeartbeat();
       this.#observe({ kind: "codex_exit" });
       await Promise.all(writes);
-      // The last snapshot decides whether the sound can be fetched later on, so
-      // it is worth a second attempt.
+      // If the end of the run is not recorded, the last snapshot decides whether
+      // the sound can be fetched later on, so it is worth a second attempt.
       if (unwritten !== undefined) await write(unwritten);
     }
   }
@@ -419,21 +452,28 @@ class Job {
     const { expectedGeneration, fetchTaskId } = this.#plan;
     const relevant: CodexEvent[] = [];
     let last = snapshotGeneration(relevant, expectedGeneration);
+    let mayHaveMissedOne = false;
     let requested = false;
     let finished = false;
 
     return (event) => {
       const soundCall = readSoundCall(event);
+      const byAgent = isAgentActivity(event);
+      mayHaveMissedOne ||= byAgent || isUncountedGeneration(event);
       let snapshot = last;
-      if (soundCall !== undefined || isAgentActivity(event)) {
+      if (soundCall !== undefined || byAgent) {
         relevant.push(event);
         snapshot = snapshotGeneration(relevant, expectedGeneration);
       }
       const { generationCalls, taskId, recoverable } = snapshot;
-      this.#known =
-        fetchTaskId === undefined
-          ? { generationCalls, taskId, recoverable }
-          : { generationCalls, taskId: fetchTaskId, recoverable: true };
+      this.#known = {
+        // As in the audit, which a cancelled run does not get to.
+        generationCalls:
+          generationCalls === 0 && mayHaveMissedOne ? null : generationCalls,
+        ...(fetchTaskId === undefined
+          ? { taskId, recoverable }
+          : { taskId: fetchTaskId, recoverable: true }),
+      };
       if (!isDeepStrictEqual(snapshot, last)) onChange(snapshot);
       if (generationCalls > last.generationCalls) {
         this.#observe({ kind: "generation_seen", generationCalls });
@@ -457,6 +497,7 @@ class Job {
     const { download, publish } = this.#context;
     const { signal } = this.#call;
     const report = this.#plan.audit(result);
+    this.#report = report;
     const { generationCalls, taskId, recoverable, failure, receipt } = report;
     this.#known = { generationCalls, taskId, recoverable };
     if (failure !== null && isAudioErrorCode(failure)) {

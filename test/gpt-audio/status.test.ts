@@ -385,7 +385,8 @@ test("an interrupted fetch still names its task", async () => {
       outcome: "unknown",
       generation_calls: null,
       task_id: FIXTURE_TASK_ID,
-      recoverable: true,
+      // The generation saved the sound already.
+      recoverable: false,
     });
   });
 });

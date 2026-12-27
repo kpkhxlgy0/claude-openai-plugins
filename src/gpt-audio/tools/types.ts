@@ -13,7 +13,10 @@ import type { RunJournal } from "../runs/journal.ts";
 export interface CodexGateway {
   locate(): Promise<CodexCommand>;
   inspect(command: CodexCommand): Promise<CodexInspection>;
-  /** Rejects with an AppError only if it did not start Codex. */
+  /**
+   * Rejects with the signal's reason when cancelled, and otherwise with an AppError
+   * only if Codex was refused or could not be started.
+   */
   exec(options: Omit<CodexExecOptions, "env">): Promise<CodexExecResult>;
 }
 
@@ -39,6 +42,12 @@ export interface ToolContext {
   readonly probeOutput: OutputProbe;
   readonly serverVersion: string;
   readonly codexTimeoutMs: number;
+  /**
+   * For finding Codex, and in the status for inspecting it, too. The lookup has no
+   * limit of its own, and a PATH entry on a drive that does not answer can take very
+   * long.
+   */
+  readonly codexLimitMs: number;
   /** How often progress is reported while a call waits or Codex runs. */
   readonly heartbeatMs: number;
   readonly now: () => Date;

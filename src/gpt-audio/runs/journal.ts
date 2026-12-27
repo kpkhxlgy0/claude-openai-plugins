@@ -198,8 +198,17 @@ function summarize(run: Run): RunSummary {
  * A published run passed the audit, whatever its end says about fetching it again.
  */
 function isFetchable({ start, generation, end }: Run, taskId: string): boolean {
+  if (start.tool !== "generate_audio") return false;
+  // The result of the call said the same as the end, so the end is enough: the last
+  // snapshot may be missing.
+  if (
+    end?.task_id === taskId &&
+    end.generation_calls === 1 &&
+    (end.outcome === "ok" || end.recoverable)
+  ) {
+    return true;
+  }
   return (
-    start.tool === "generate_audio" &&
     generation !== undefined &&
     generation.calls === 1 &&
     generation.arguments_match &&
@@ -356,14 +365,26 @@ export class RunJournal {
     return this.#enqueue((directory) => this.#append(directory, record));
   }
 
-  /** The newest runs first; `limit` counts as 1 to 50. */
+  /**
+   * The newest runs first; `limit` counts as 1 to 50. No run is shown as recoverable
+   * once any run has saved its sound: there is nothing left to be fetched for it.
+   */
   async recent(limit: number): Promise<RunSummary[]> {
     const count = Math.min(Math.max(limit, 1), MAX_RECENT);
     const { lines } = await this.#read();
-    return parseRuns(lines)
+    const runs = parseRuns(lines);
+    const saved = new Set(
+      runs.flatMap(({ end }) => (end?.outcome === "ok" ? [end.task_id] : [])),
+    );
+    return runs
       .reverse()
       .slice(0, count)
-      .map(summarize);
+      .map(summarize)
+      .map((run) =>
+        run.task_id !== null && saved.has(run.task_id)
+          ? { ...run, recoverable: false }
+          : run,
+      );
   }
 
   /** What was requested in the run whose one generation is this task. */
@@ -403,9 +424,11 @@ export class RunJournal {
   async #append(directory: string, record: RunRecord): Promise<void> {
     const file = path.join(directory, FILE_NAME);
     await mkdir(directory, { recursive: true });
-    // An unfinished last line would swallow this record. A file that cannot be read,
-    // usually because there is none yet, is no reason not to write.
-    const unfinished = await endsWithinLine(file).catch(() => false);
+    // An unfinished last line would swallow this record. If nobody can tell, an
+    // empty line does no harm.
+    const unfinished = await endsWithinLine(file).catch(
+      (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
+    );
     await appendFile(file, `${unfinished ? "\n" : ""}${JSON.stringify(record)}\n`);
   }
 
