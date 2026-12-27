@@ -42,8 +42,9 @@ The marketplace manifest is at the repository root, and its entry for this plugi
 
 - **Node.js 20 or later** on the PATH that Claude Desktop Code sees. The plugin starts the prebuilt `dist/server.mjs` directly. It needs no `node_modules`, and it does not run npm or npx.
 - **The Codex CLI, signed in with a paid ChatGPT plan.** OpenAI documents [how to install it](https://learn.chatgpt.com/docs/codex/cli) and [how to sign in](https://learn.chatgpt.com/docs/auth). A Codex that is signed in with an API key does not work: the call is refused with `CODEX_LOGIN_REQUIRED` before Codex starts a run. The plugin does not install Codex, sign it in, or change its configuration.
+- **A project folder that can be written to, on a file system with hard links.** exFAT and FAT32 do not support hard links, so the plugin cannot save there. The server tries this out before Codex starts. If it fails, the call is refused with `CONFIG_INVALID: The output location is not writable or its file system does not support hard links`, and nothing is generated.
 
-The plugin was developed against Codex CLI 0.180.0. Other versions are not refused, but every successful result then carries the warning `CODEX_VERSION_UNTESTED`.
+The plugin was developed against Codex CLI 0.180.0. Other versions are not refused, but the results then carry the warning `CODEX_VERSION_UNTESTED`.
 
 **Behind a proxy:** the server downloads the audio itself, and the plugin sets `NODE_USE_ENV_PROXY=1` for that. Node.js 22.21 or later in the 22 line, and 24 or later, then use your proxy environment variables. Older versions ignore the setting and connect directly.
 
@@ -87,20 +88,26 @@ Has Codex generate one sound and saves it. **Every call asks for one paid genera
 
 | Input | Rules |
 | --- | --- |
-| `description` | required; 1 to 2000 characters, without tabs, carriage returns, or other control characters; line feeds are allowed. It is passed on unchanged |
+| `description` | required; 1 to 2000 characters; see below. It is passed on unchanged |
 | `seconds` | required; 0.1 to 180, in steps of 0.1; the length of the whole file |
 | `seed` | optional; a whole number from 0 to 9007199254740991. If it is missing, the server picks one and reports it |
-| `output_path` | optional; relative to the workspace root, ending in `.wav`; nothing may exist there yet |
+| `output_path` | optional; relative to the workspace root, ending in `.wav`; nothing may exist there yet; see below |
 | `workspace_root` | needed only if there are several approved roots; it selects one of them |
 
-Without `output_path`, the file is saved as `.claude/generated-audio/gpt-audio/<UTC date and time>-<random>.wav`.
+- `description` must have no white space at either end, no more than three white-space characters in a row, and no invisible or control characters other than line feeds. Zero-width joiners and the emoji variation selector are allowed. A few flags, such as that of Scotland, contain invisible characters and are refused.
+- `output_path` may have at most 1024 characters, and each part of it at most 255. It must not contain `..`, a colon, or a device name of Windows such as `CON`. On Windows, no part may contain `< > " | ? *` or end in a dot or a space.
 
-The result holds the relative and the absolute path, the size, the SHA-256 hash, the sample rate, the bit depth, the number of channels, the actual and the requested length, the peak level, the seed, the `task_id`, `generation_calls`, and the Codex version. The peak level (`peak_dbfs`) is measured for 16-bit files only; `-120` stands for a silent file. A result can carry these warnings. The file is saved in each case:
+An input that breaks a rule is refused before Codex starts. Without `output_path`, the file is saved as `.claude/generated-audio/gpt-audio/<UTC date and time>-<random>.wav`.
+
+The result holds the relative and the absolute path, the size, the SHA-256 hash, the sample rate, the bit depth, the number of channels, the actual and the requested length, the peak level, the seed, the `task_id`, `generation_calls`, and the Codex version. The peak level (`peak_dbfs`) is measured for 16-bit files only; `-120` stands for a silent file. A failed result has other fields: the error, `generation_calls`, the `task_id`, `recoverable`, and `codex_message`.
+
+Both kinds of result can carry warnings. If the call succeeded, the file is saved in each case. A failed result can carry only the last two:
 
 - `LOW_PEAK`: the peak is below -30 dBFS, so the clip is very quiet.
 - `DURATION_MISMATCH`: the actual length differs from the requested one by more than 0.05 seconds.
-- `CODEX_VERSION_UNTESTED`: the Codex version is not the one the plugin was developed against, or it is unknown.
 - `TEMP_CLEANUP_PENDING`: a temporary file or directory could not be removed yet.
+- `CODEX_VERSION_UNTESTED`: the Codex version is not the one the plugin was developed against. A successful result also says this if the version could not be read; a failed one does not.
+- `OTHER_TOOL_ACTIVITY`: Codex also used something other than the Sound tool during the run, for example a shell command, a web search, or another app. The plugin does not say what it was. This warning is [not complete](#what-the-plugin-cannot-prevent).
 
 ### `fetch_audio_result`
 
@@ -114,7 +121,8 @@ It accepts only tasks that this plugin has on record as exactly one correct gene
 - **Nothing is retried automatically.** A failed call stays failed until you decide otherwise.
 - Each generation takes one Codex run, which counts toward your Codex usage. So does each fetch. Whether fetching also counts toward the Sound allowance is not visible.
 - One Codex run at a time: further calls wait and report `Waiting for an earlier audio request`. Up to 8 calls can wait; the next one is refused with `RATE_LIMITED`. This applies to each server process, so two Claude Code windows can run one each.
-- A Codex run may take 15 minutes. Then the plugin stops it and reports `TIMEOUT`. The download may take another 120 seconds. After a time limit or a cancellation, the call returns once the kill command has ended, or after about five seconds. A child process of Codex may still be exiting for a moment.
+- A Codex run may take 15 minutes. Then the plugin stops it and reports `TIMEOUT`. The download may take another 120 seconds.
+- After a time limit or a cancellation, cleaning up can take about 20 seconds, for example if a process that Codex started still holds on to the temporary directory. The next call waits until then.
 
 ### What `generation_calls` tells you
 
@@ -122,24 +130,43 @@ Every result says how many generation calls the server saw Codex make. This is a
 
 | Value | Meaning |
 | --- | --- |
-| `0` | None was seen. If Codex did not complete the run, was stopped at the time limit, or used other agents (`CODEX_FAILED`, `TIMEOUT`, `UNEXPECTED_AGENT_ACTIVITY`), this is not certain. |
-| `1` | One generation was requested. Treat it as charged, whether or not a file was saved. The Sound tool may also have refused it, which the server cannot tell. |
+| `0` | None was seen. This is certain only if Codex never started, because the call was refused or Codex could not be started. After a run that failed, was stopped at the time limit, or was cancelled, a generation may still have been made. |
+| `1` | One generation was requested. Treat it as charged, whether or not a file was saved. If the Sound tool refused it, the server cannot tell whether it was charged. |
 | more than `1` | The allowance may have been spent more than once. |
-| `null` or `unknown` | Not known: Codex was started, but nothing could be read from it, or the server ended before it recorded anything. |
+| `null` | The calls could not be counted. The text of a result shows this as `unknown`. |
 
-After `fetch_audio_result`, the normal value is `0`. A higher number means that Codex generated although it was only asked to fetch.
+`CODEX_FAILED` with `0` can mean either: a Codex that could not be started, or a run that broke off. The result does not show which.
 
-Only calls of the generation tool are counted. If a run fails with `UNEXPECTED_SOUND_CALL`, Codex made another Sound call that nobody asked for, and that one may have been charged as well.
+The value is `null` if no generation was seen and one of these is true:
+
+- Codex was started, but nothing could be read from it.
+- Codex used other agents, whose calls do not all show up.
+- A line of Codex's output was damaged, or the output was too long. A cancelled run is not checked for this.
+- The output names the generation tool in a spelling that the server does not know.
+- In `recent_runs`: the run is still going, or the server ended before it recorded a generation.
+
+A number from `1` up is only the least that was made if the run did not come to a normal end, if it was cancelled, or if one of the reasons above applies.
+
+After `fetch_audio_result`, the normal value is `0`. A higher number means that Codex generated although it was only asked to fetch. `null` means that this could not be counted.
+
+Only calls of the generation tool are counted. Any failed run may also contain other Sound calls, for example one that extends a clip, and these may have been charged as well. `UNEXPECTED_SOUND_CALL` says that there was one. Other errors do not rule it out.
 
 ### When a file did not arrive
 
-A failed result has a `task_id`, if one is known, and the field `recoverable`. `recoverable: true` means that there is a paid sound you do not have yet, and that `fetch_audio_result` may get it. The same field is in `recent_runs`. A saved sound shows `false` there, because nothing is missing; it can be fetched again all the same.
+A failed result has a `task_id`, if one is known, and the field `recoverable`. After a failed generation, `recoverable: true` means that there is a paid sound that was not saved, and that `fetch_audio_result` may get it. After a failed fetch, it means only that you can fetch the task again.
 
-If you interrupt a call, its result cannot reach Claude any more. The plugin stops Codex and records the run, so ask for `get_status` and look at `recent_runs`. The outcome `cancelled` means that the run was stopped. `unknown` means that it is still going, or that it ended without a record.
+The same field is in `recent_runs`. There it is `false` as soon as the sound has been saved, by the run itself or by a later `fetch_audio_result`. The plugin works this out when it reads the run journal; the record of the first run is not rewritten. A saved sound can still be fetched again, into a second file.
+
+If you interrupt a call, its result cannot reach Claude any more. The plugin stops Codex and records the run, so ask for `get_status` and look at `recent_runs`:
+
+- `cancelled` means that the run was stopped without saving a file.
+- `unknown` means that the run is still going, or that it ended without a record. In the second case, the file may have been saved all the same, so look for it first.
+- A `0` in `generation_calls` means that no generation had been seen when the run was stopped. One that was just being made cannot be excluded. `null` means that nobody knows.
+- A call that was interrupted before Codex started leaves no entry.
 
 ### The run journal and its limits
 
-The plugin records each run in the file `runs.jsonl` in its data directory. `get_status` and `fetch_audio_result` depend on this file.
+The plugin records each run in the file `runs.jsonl` in its data directory. `get_status` and `fetch_audio_result` depend on this file. The data directory is `plugins/data/gpt-audio-kpk-plugins/` inside Claude's configuration directory, which is normally `.claude` in your home directory.
 
 - The run journal keeps the most recent 200 runs: once it holds more than 400, it is cut down to the newest 200. Older sounds can no longer be fetched through the plugin.
 - Two Claude Code windows share the journal. If one of them cuts it down while the other one is writing, a line can be lost in the instant between the last check and the replacement of the file. If this is the first record of a run, the run disappears from `recent_runs`, and its sound can no longer be fetched. If it is a later record, the run can show fewer generation calls than it made.
@@ -177,15 +204,15 @@ The plugin does not decide whether you may use a sound for a certain purpose, co
 **Codex is a general-purpose agent that runs with your user's permissions.** The plugin does not take its abilities away. It constrains Codex in three ways:
 
 - a fixed instruction sheet, which asks for exactly one Sound call with exactly your description, length, and seed
-- Codex's read-only sandbox and an empty private directory as the working directory
+- Codex's read-only sandbox, an empty private directory as the working directory, and two options that switch off `AGENTS.md` files from parent directories
 - a check of the event stream after the run: the number of generation calls, their arguments, and any other Sound call. If something does not match, no file is saved
 
-Tool calls outside of Sound, such as Codex reading its own documentation, are neither blocked nor reported. Your own Codex configuration applies to the run.
+Tool calls outside of Sound are not blocked. As far as the server can see them, it reports them with the warning `OTHER_TOOL_ACTIVITY`.
 
 What goes in and out:
 
-- Only text is sent: the instruction sheet with the description, the length, and the seed. No file of your project is sent. The description never appears on a command line.
-- The server downloads the audio itself, over HTTPS and only from `oaiusercontent.com` and its subdomains. It follows no redirects and accepts at most 64 MiB. The size has to match what the Sound tool stated, and the file has to be a valid WAV file.
+- The plugin sends only text to Codex: the instruction sheet with the description, the length, and the seed, or with the task ID for a fetch. The plugin sends no file of your project. The description never appears on a command line.
+- The server downloads the audio itself, over HTTPS and only from `oaiusercontent.com` and its subdomains. It follows no redirects and accepts at most 128 MiB. The size has to match what the Sound tool stated, and the file has to be a valid WAV file.
 - The plugin does not read Codex's login files. It runs `codex login status` and keeps only the kind of login. It removes `CODEX_API_KEY` from the environment of Codex, so that Codex uses the login that was checked.
 
 Files:
@@ -197,26 +224,50 @@ Files:
 Records:
 
 - The log and the run journal hold no descriptions, paths, download links, or account data. For each run, the journal has the time, the tool, the length, the seed, a SHA-256 hash of the description, the task ID, the counts, the outcome, and the size and hash of the file.
-- Results hold no download links. `codex_message`, the last message of Codex in a failed run, is cut to 1000 characters and stripped of links. It is untrusted text and may repeat your description.
+- Results hold no download links. `codex_message` is the reason that the Sound tool or the Codex CLI gave for a failure. It is never something that Codex's model wrote, and it is `null` if no reason was given. It is cut to 1000 characters and stripped of links. Treat it as untrusted text; it may repeat your description.
+
+## What the plugin cannot prevent
+
+- **Codex can read your files.** It is a general agent that runs with your rights. During a run, it can read any file that you can read, and what it reads goes to OpenAI. The read-only sandbox covers shell commands only. Apps that you connected to ChatGPT, MCP servers that are configured in Codex, and web search are outside of it.
+- **A description can misuse this.** The description is the only text that a caller can add to Codex's instructions. That is why you are shown it for approval, and why invisible characters are refused. Read it before you approve a call.
+- **`OTHER_TOOL_ACTIVITY` cannot be complete.** It means that the server saw Codex use something beside the Sound tool. But in every run, Codex takes script steps to read the Sound tool's own description. In the event stream, these steps look the same whether they are harmless or not, so they are not reported.
+- **Only your approval limits paid generations.** Keep the approval prompt for `generate_audio`. If you allow the tool permanently, nothing else limits paid generations.
+- **Your environment and your Codex settings apply to the run.** It receives your environment variables, all but `CODEX_API_KEY`. Codex's own user-level configuration and instructions apply as well. Project instructions from parent directories are switched off.
+- **A killed server cannot stop Codex.** If the server process is killed outright, a Codex run that is under way may still finish a paid generation. Check `get_status` afterwards.
+- **The data directory is trusted.** Anyone who can write to it can make `fetch_audio_result` start a Codex run for a task ID of their choosing. This asks for no generation, and only the ID reaches Codex.
+- **Node can log download links.** With `NODE_DEBUG=fetch` set, Node prints them to the log.
 
 ## Troubleshooting
 
-A failed result starts with a fixed sentence. The code is in the structured result and in `recent_runs`.
+A failed result starts with the error code and a fixed sentence, for example `CODEX_FAILED: Codex did not complete the run`. The sentences are quoted below. In `recent_runs`, the code is the `outcome`. A call that was refused before Codex starts has no entry there.
 
-- **`CODEX_NOT_FOUND`:** install the Codex CLI, or fill in `codex_path` if it is not on the PATH that Claude sees.
-- **`CODEX_LOGIN_REQUIRED`:** sign in to Codex with ChatGPT, not with an API key. This is also the answer if `codex login status` could not be read.
-- **`CONFIG_INVALID`:** the message says which part is meant. Either Codex cannot be started from the given or found path, or the plugin's data directory cannot be written or read. Either way, this call generated nothing. If `fetch_audio_result` answers this way, the task is not lost: fix the data directory and fetch again.
+- **`CODEX_NOT_FOUND`** (`The Codex CLI was not found; install it, or check the codex_path option`): install the Codex CLI, or fill in `codex_path` if it is not on the PATH that Claude sees. This is also the answer if looking for Codex takes more than 20 seconds, for example because a network drive on the PATH does not answer.
+- **`CODEX_LOGIN_REQUIRED`** (`Codex must be signed in with a ChatGPT account`): sign in to Codex with ChatGPT, not with an API key. This is also the answer if `codex login status` could not be read.
+- **`CONFIG_INVALID`** has three causes. The call generated nothing in any of them, and a sound that you wanted to fetch is not lost.
+  - The sentence names Codex or `codex_path`: Codex cannot be started from the given or found path. Correct `codex_path`.
+  - `The plugin data directory is not writable` or `The run journal could not be read`: repair the [data directory](#the-run-journal-and-its-limits) or its file `runs.jsonl`.
+  - `The output location is not writable or its file system does not support hard links`: the plugin cannot save there. Make the folder writable, or use a project on another drive. Calling again does not help.
 - **`invalid_settings` is not empty:** Claude Code passed a value that is not an absolute path. `GPT_AUDIO_WORKSPACE_ROOT` is the project directory, `GPT_AUDIO_PLUGIN_DATA` the data directory. You do not set these yourself; restart Claude Desktop.
-- **`journal_readable: false`:** the run journal could not be read. The empty `recent_runs` does not mean that nothing ran or that nothing was charged.
-- **`INVALID_INPUT`, `PATH_OUTSIDE_WORKSPACE`:** an input breaks one of the rules under [Tools](#tools), or the output path leads outside of the project.
-- **`WORKSPACE_ROOT_REQUIRED`:** open a project and enable the plugin for it. If there are several approved roots, the call has to name one as `workspace_root`.
-- **`OUTPUT_EXISTS`:** choose another path. If the file appeared while Codex was running, the generation has been paid for: fetch it to another path.
-- **`SOUND_TOOL_NOT_CALLED`:** Codex finished without generating. The account may not offer the Sound tool.
-- **`CODEX_FAILED`, `TIMEOUT`:** Codex did not complete the run. Look at `generation_calls` and `recoverable` before you decide what to do.
-- **`GENERATION_FAILED`, `OUTPUT_MISSING`:** the Sound call did not succeed, or its result had no usable file.
-- **`GENERATION_COUNT_MISMATCH`, `REQUEST_MISMATCH`, `UNEXPECTED_SOUND_CALL`, `UNEXPECTED_AGENT_ACTIVITY`:** Codex did something other than it was asked to, so no file was saved. After `UNEXPECTED_SOUND_CALL`, the requested sound can be fetched if `recoverable` is `true`.
-- **`DOWNLOAD_FAILED`, `INVALID_AUDIO`:** the sound was generated, but the file could not be downloaded or is not a supported WAV file. Check the network or the proxy, then fetch it.
-- **`TASK_NOT_RECOVERABLE`:** the plugin has no record that allows it to fetch this task. In one rare case this follows a result with `recoverable: true`: the end of the run could be recorded, but not the state before it.
+- **`journal_readable: false`:** the run journal could not be read. The empty `recent_runs` does not mean that nothing ran or that nothing was charged. The file is `runs.jsonl` in the [data directory](#the-run-journal-and-its-limits).
+- **`INVALID_INPUT`** (`Audio tool input is invalid` or `Output filename extension must be .wav`): an input breaks one of the rules under [Tools](#tools). Codex was not started.
+- **`PATH_OUTSIDE_WORKSPACE`** (the sentence says what is wrong with the path): the output path leads outside of the project or contains something that is not allowed. This can also happen after the generation was paid for, if the target or a folder on the way to it changed during the run. If `recoverable` is `true`, fetch the sound to another path.
+- **`OUTPUT_EXISTS`** (`Output path already exists`): choose another path. If the file appeared while Codex was running, the generation has been paid for: fetch it to another path.
+- **`WORKSPACE_ROOT_REQUIRED`** (`No approved workspace root is configured` or `Multiple workspace roots require an explicit approved selector`): open a project and enable the plugin for it. If there are several approved roots, the call has to name one as `workspace_root`. If a project is open and there is still no root, the plugin could not read the list; restart Claude Desktop. If the project was closed during a run, the generation may have been paid for: look at `recoverable`.
+- **`RATE_LIMITED`** (`Too many audio requests are already queued`): 8 calls are already waiting. This one was not started.
+- **`INTERNAL_ERROR`** (for example `An unexpected error occurred` or `Output file could not be published`): something unforeseen went wrong. This can happen after the generation was paid for, for example because the disk is full or the folder can no longer be written to. Look at `generation_calls`, `task_id`, and `recoverable`, and remove the cause. Then fetch the sound, into the same project or into one on another drive.
+- **`SOUND_TOOL_NOT_CALLED`** (`Codex finished without making the requested Sound tool call`): the account may not offer the Sound tool.
+- **`CODEX_FAILED`** (`Codex did not complete the run`) and **`TIMEOUT`** (`Codex did not finish within the time limit and was stopped`): look at `generation_calls` and `recoverable` before you decide what to do. `codex_message` may give the reason.
+- **`GENERATION_FAILED`** (`The Sound tool call did not complete successfully`): the Sound tool refused the call or did not finish it. `codex_message` may give the reason.
+- **`OUTPUT_MISSING`** (`The Sound tool result did not include the expected audio file`): the result had no usable file, or it was the result of another task.
+- **Codex did something other than it was asked to.** No file was saved. If `recoverable` is `true`, the requested sound can still be fetched.
+  - `GENERATION_COUNT_MISMATCH` (`Codex made more generation calls than requested, so no audio was published`): this is also the answer if a generation may have run under a tool name that the server does not count. `generation_calls` can then be `1` or `null`.
+  - `REQUEST_MISMATCH` (`The generation call did not match the request exactly, so no audio was published`)
+  - `UNEXPECTED_SOUND_CALL` (`Codex made a Sound tool call that was not requested, so no audio was published`)
+  - `UNEXPECTED_AGENT_ACTIVITY` (`Codex used other agents, so its generation calls could not be counted and no audio was published`)
+- **`DOWNLOAD_FAILED`** (`The generated audio could not be downloaded`): the sound was generated. Check the network or the proxy, then fetch it.
+- **`INVALID_AUDIO`** (`The downloaded file is not a supported WAV file`): the sound was generated, but the plugin cannot use the file. Fetching it again probably costs a Codex run and fails in the same way: in the one direct trial, the fetched file was byte for byte the same as the first one.
+- **`TASK_NOT_RECOVERABLE`** (`This task is not recorded as one whose audio can be fetched again`): the run journal does not have this task, or the run was not exactly the one generation that was requested. It may also be too old: see [the limits of the journal](#the-run-journal-and-its-limits).
+- **An empty file named `.gpt-audio-<hex>.tmp` in the output folder or in a folder above it:** left over from the check whether files can be saved there, which was interrupted. A file of this name that is not empty is left over from saving a sound. You can delete either one when no call is running.
 - **A file named `.runs-<hex>.tmp` in the data directory:** left over from an interrupted cleanup of the run journal. It is safe to delete.
 - **The server does not start:** check that Node.js 20 or later is on the PATH that Claude Desktop Code sees and that the plugin is enabled for the project. Then restart Claude Desktop or start a new Desktop Local session.
 
@@ -246,18 +297,33 @@ The tests of the installed copy, the host smoke test, and the validator read the
 
 No live generation has been run through this plugin yet.
 
-- The automated tests, the package validation, and the host smoke test were run on Windows with Node.js 26. They cover the tools, the event check, the download, the run journal, and the prebuilt server, with a fake Codex CLI.
-- The event check was developed against Codex CLI 0.180.0. During the design, one generation and one fetch were made with the Codex CLI directly, not through this plugin.
+What was tested, on Windows with Node.js 26 only:
+
+- `npm test` ran 1093 tests, those of both plugins in this repository. One was skipped, because it is for other systems; all others passed. The 4 host smoke tests (`npm run test:host`) and the package validation passed as well.
+- The tests cover the tools, the event check, the download from a local test server, and the run journal. Where a test needs Codex, a fake one stands in. If such a test starts the server as a process of its own, it uses the source code, not the prebuilt bundle.
+- The prebuilt server was started only without Codex: it listed its tools and answered `get_status`, and Claude Code connected to it.
+
+What was tried with the real Codex CLI 0.180.0, directly and not through this plugin:
+
+- One generation and one fetch, during the design. The sound was 1 second long. The event check was developed from these two runs.
+- One run that generated nothing, on 2026-12-27. Codex accepted the two options that switch off project instructions. Neither their effect nor the Sound tool under them has been verified.
 
 Not run so far:
 
 - Node.js 20, the declared minimum, or any other version than 26
 - macOS and Linux
+- a real drive without hard links; the tests only imitate one
 - a Codex CLI that npm installed as a `.cmd` launcher; only fake launchers were tested
 - a network that needs a proxy
 - Codex CLI versions other than 0.180.0
 
-How Codex reports a generation that has to wait in a queue, and what it reports when it is rate-limited, has not been observed.
+Not known, because it has not been observed:
+
+- whether several generation calls inside one script of Codex each appear in the event stream. If they do not, `generation_calls` is too low
+- how a sound of more than 90 seconds turns out, although `seconds` accepts up to 180
+- what the Sound tool answers when a generation has to wait in a queue. The plugin reads a format that is assumed
+- how Codex passes on the reason for a failed Sound call. The plugin reads the form that Codex's published event types describe
+- what Codex reports when it is rate-limited
 
 ## License
 

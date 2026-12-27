@@ -15,16 +15,23 @@ All notable changes to this plugin are documented in this file.
 What the plugin guarantees:
 
 - It never retries automatically. One Codex run takes place at a time in each server process, and it is stopped after 15 minutes.
-- Every audio result reports the number of generation calls that the server saw, or that this number is unknown.
+- What would keep a sound from being saved is checked before Codex starts, as far as that is possible: the output path and its names, whether something exists there already, and whether the location can be written to and supports hard links.
+- A description that holds invisible characters or long runs of white space is refused, so that the user sees all of what is approved.
+- Every audio result reports the number of generation calls that the server saw, or that they could not be counted.
 - It checks the event stream of Codex before it saves anything. If the run was not exactly the one generation that was requested, or the one fetch, no file is saved.
+- Results carry warnings, also those of failed calls. `OTHER_TOOL_ACTIVITY` says that Codex also used something other than the Sound tool, as far as the server can see that.
+- What Codex's model writes never gets into a result. `codex_message` is the reason that the Sound tool or the Codex CLI gave for a failure.
 - The file holds the bytes that the Sound tool delivered, is saved inside an approved workspace root, and never replaces an existing file.
-- Each run is recorded in the plugin's data directory while it is going on, so an interrupted run can still be looked up. The run journal keeps the most recent 200 runs.
+- Each run is recorded in the plugin's data directory while it is going on, so an interrupted run can still be looked up. The run journal keeps the most recent 200 runs. A run is shown as recoverable only until its sound has been saved.
 - The log and the run journal hold no descriptions, paths, download links, or account data.
+
+Codex is a general agent that runs with the user's rights. The README lists what the plugin cannot prevent.
 
 ### Verification
 
-- Unit, protocol, and process tests cover the three tools, the event check, the download, the WAV check, the run journal, time limits, and cancellation. They use a fake Codex CLI or none. The tests of the installed copy start the prebuilt server without `node_modules`, and the host smoke test loads the plugin into an isolated Claude Code configuration.
-- All of this was run on Windows with Node.js 26 only. Not run: Node.js 20, macOS, Linux, a Codex CLI installed by npm as a `.cmd` launcher, and a network that needs a proxy.
+- Unit, protocol, and process tests cover the three tools, the event check, the download, the WAV check, the run journal, time limits, and cancellation. They use a fake Codex CLI or none. The tests of the installed copy start the prebuilt server without `node_modules` and without Codex, and the host smoke test loads the plugin into an isolated Claude Code configuration.
+- All of this was run on Windows with Node.js 26 only. Not run: Node.js 20, macOS, Linux, a drive without hard links, a Codex CLI installed by npm as a `.cmd` launcher, and a network that needs a proxy.
 - The event check was developed against Codex CLI 0.180.0.
+- Two options keep Codex from following project instructions in parent directories. Codex CLI 0.180.0 accepted them in a run that generated nothing. Their effect has not been verified.
 
 No live generation has been run through this plugin yet.
