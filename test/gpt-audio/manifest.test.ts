@@ -21,6 +21,20 @@ test("plugin identity and the one optional, non-sensitive setting", async () => 
   assert.equal(plugin.userConfig.codex_path.sensitive, undefined);
 });
 
+test("the marketplace entry agrees with the plugin manifest", async () => {
+  const plugin = await json("plugins/gpt-audio/.claude-plugin/plugin.json");
+  const marketplace = await json(".claude-plugin/marketplace.json");
+  const entry = marketplace.plugins.find(
+    ({ name }: { name: string }) => name === plugin.name,
+  );
+  assert.ok(entry);
+  assert.equal(entry.version, plugin.version);
+  assert.equal(entry.description, plugin.description);
+  assert.equal(entry.license, plugin.license);
+  assert.equal(entry.author.name, plugin.author.name);
+  assert.deepEqual(entry.tags, plugin.keywords);
+});
+
 test("MCP configuration starts the bundle with the plugin substitutions", async () => {
   const mcp = await json("plugins/gpt-audio/.mcp.json");
   assert.deepEqual(Object.keys(mcp.mcpServers), ["audio"]);

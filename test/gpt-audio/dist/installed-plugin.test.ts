@@ -14,26 +14,12 @@ import {
   checkoutPluginFromIndex,
   listIndexedPluginFiles,
 } from "../../shared/helpers/plugin-checkout.ts";
+import { parseJsonRpcLine, type JsonRpcMessage } from "../helpers/json-rpc.ts";
 
 const projectRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
 const definition = PLUGINS.find(({ name }) => name === "gpt-audio");
 assert.ok(definition);
-
-interface JsonRpcMessage {
-  readonly jsonrpc?: unknown;
-  readonly id?: unknown;
-  readonly method?: unknown;
-  readonly result?: Readonly<Record<string, unknown>>;
-  readonly error?: unknown;
-}
-
-function parseJsonRpcLine(line: string): JsonRpcMessage {
-  const message = JSON.parse(line) as JsonRpcMessage | null;
-  assert.equal(message?.jsonrpc, "2.0", line);
-  assert.ok(message.id !== undefined || typeof message.method === "string", line);
-  return message;
-}
 
 /** Makes paths comparable, also those in JSON, where backslashes are doubled. */
 function normalizePaths(text: string): string {
@@ -41,6 +27,8 @@ function normalizePaths(text: string): string {
 }
 
 interface Installation {
+  /** All directories of this installation are inside of it. */
+  readonly temporaryRoot: string;
   readonly installedRoot: string;
   readonly workspaceRoot: string;
   readonly pluginDataRoot: string;
@@ -93,6 +81,7 @@ async function withInstallation(
     }
 
     await run({
+      temporaryRoot,
       installedRoot: checkoutPluginFromIndex(
         projectRoot,
         "plugins/gpt-audio",
@@ -165,6 +154,8 @@ async function runSession(
     return { results, log };
   } finally {
     child.kill();
+    // Windows does not remove the directory that a running process works in.
+    await closed;
   }
 }
 
@@ -206,7 +197,8 @@ test("the installed bundle does not name its source checkout", async () => {
 
 test("the installed server answers without node_modules and without Codex", async () => {
   await withInstallation(async (installation) => {
-    const { installedRoot, workspaceRoot, pluginDataRoot, env } = installation;
+    const { temporaryRoot, installedRoot, workspaceRoot, pluginDataRoot, env } =
+      installation;
     const session = await runSession(installedRoot, {
       ...env,
       GPT_AUDIO_PLUGIN_DATA: pluginDataRoot,
@@ -234,14 +226,19 @@ test("the installed server answers without node_modules and without Codex", asyn
     assert.deepEqual(status["recent_runs"], []);
     assert.equal(status["server_version"], definition.version);
 
-    const log = normalizePaths(session.log);
-    assert.equal(log.includes(normalizePaths(installedRoot)), false);
-    assert.equal(log.includes(normalizePaths(workspaceRoot)), false);
+    const sessionWithoutData = await runSession(installedRoot, env);
+    const statusWithoutData = statusOf(sessionWithoutData);
+    assert.equal(statusWithoutData["codex_found"], false);
+    assert.deepEqual(statusWithoutData["invalid_settings"], []);
+    assert.equal(statusWithoutData["journal_readable"], false);
+    assert.deepEqual(statusWithoutData["recent_runs"], []);
 
-    const withoutData = statusOf(await runSession(installedRoot, env));
-    assert.equal(withoutData["codex_found"], false);
-    assert.deepEqual(withoutData["invalid_settings"], []);
-    assert.equal(withoutData["journal_readable"], false);
-    assert.deepEqual(withoutData["recent_runs"], []);
+    for (const { log } of [session, sessionWithoutData]) {
+      assert.equal(
+        normalizePaths(log).includes(normalizePaths(temporaryRoot)),
+        false,
+        log,
+      );
+    }
   });
 });

@@ -375,6 +375,13 @@ const validatorCases: readonly {
     rejection: "unexpected tracked dist file: dist/server.mjs",
   },
   {
+    title: "rejects a tracked file in a directory of generated audio",
+    change: (fixture) =>
+      stageFile(fixture, "generated-audio/gpt-audio/sound.wav", "sound\n"),
+    rejection:
+      "generated audio must not be tracked: generated-audio/gpt-audio/sound.wav",
+  },
+  {
     title: "rejects another version in the plugin manifest",
     change: (fixture) =>
       stageEditedJson(
