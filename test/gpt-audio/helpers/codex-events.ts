@@ -21,7 +21,9 @@ export function loadFixtureLines(name: "generate" | "fetch"): string[] {
  *
  * A started call has no result. A completed one carries a WAV link and a task id
  * text unless `wav` or `taskId` is null, and has status "completed" unless told
- * otherwise. Status "failed" carries an error in place of the result.
+ * otherwise. Status "failed" carries an error in place of the result. A `queued`
+ * one has no WAV yet, and says so on a second line of the task id text. No such
+ * answer was ever recorded: its shape is an assumption.
  */
 export function soundCall(options: {
   id: string;
@@ -31,6 +33,7 @@ export function soundCall(options: {
   arguments?: unknown;
   taskId?: string | null;
   wav?: { size: number; url: string } | null;
+  queued?: boolean;
   server?: string;
 }): string {
   const {
@@ -40,7 +43,8 @@ export function soundCall(options: {
     status = phase === "started" ? "in_progress" : "completed",
     arguments: callArguments = {},
     taskId = FIXTURE_TASK_ID,
-    wav = DEFAULT_WAV,
+    queued = false,
+    wav = queued ? null : DEFAULT_WAV,
     server = "codex_apps",
   } = options;
 
@@ -56,7 +60,8 @@ export function soundCall(options: {
     });
   }
   if (taskId !== null) {
-    content.push({ type: "text", text: `Task ID: ${taskId}` });
+    const text = `Task ID: ${taskId}${queued ? "\nStatus: queued" : ""}`;
+    content.push({ type: "text", text });
   }
 
   const failed = status === "failed";

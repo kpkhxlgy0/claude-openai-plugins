@@ -2,6 +2,7 @@ import type { ErrorCode } from "../errors.ts";
 import {
   isAgentActivity,
   isRecord,
+  isUnrecognizedGeneration,
   readResultContent,
   readSoundCall,
   readTaskId,
@@ -35,7 +36,7 @@ export interface CodexRunFacts {
 }
 
 export interface AuditReport {
-  /** Null when not a single event was read. */
+  /** Null when it is not known: when a 0 could hide a call that was made. */
   readonly generationCalls: number | null;
   readonly taskId: string | null;
   readonly recoverable: boolean;
@@ -195,8 +196,9 @@ function asksForGeneration(call: SoundCall, expected: ExpectedGeneration): boole
 
 /**
  * What `auditGeneration` would report for these events, without the verdict:
- * the same count, the same task id and the same `recoverable`. Without
- * `expected`, no call is a match and nothing is recoverable.
+ * the same count, the same task id and the same `recoverable`. Only a count of 0
+ * may be null in the report. Without `expected`, no call is a match and nothing
+ * is recoverable.
  */
 export function snapshotGeneration(
   events: readonly CodexEvent[],
@@ -229,7 +231,9 @@ function readWavLinks(result: unknown): ReadonlyArray<Readonly<Record<string, un
   );
 }
 
-function readReceipt(result: unknown): WavReceipt | null {
+/** Null as well when the result names a task other than `taskId`. */
+function readReceipt(result: unknown, taskId: string): WavReceipt | null {
+  if ([...readTaskIds(result)].some((named) => named !== taskId)) return null;
   const [link, ...others] = readWavLinks(result);
   if (link === undefined || others.length > 0) return null;
   const { size, _meta: meta } = link;
@@ -268,12 +272,22 @@ function asksForTaskOnly(call: SoundCall, taskId: string): boolean {
   );
 }
 
-/** Without a single event there is nothing to count from. */
+/**
+ * The number of recognized calls, but null in place of a 0 that is not certain.
+ * With such a gap, any other number is the least that was made.
+ */
 function reportCount(
-  events: readonly CodexEvent[],
+  { events, exit, damagedLines }: CodexRunFacts,
   { generationCalls }: GenerationSnapshot,
 ): number | null {
-  return events.length === 0 ? null : generationCalls;
+  if (generationCalls > 0) return generationCalls;
+  const mayHaveMissedOne =
+    events.length === 0 ||
+    exit.kind === "output_limit" ||
+    damagedLines > 0 ||
+    events.some(isAgentActivity) ||
+    events.some(isUnrecognizedGeneration);
+  return mayHaveMissedOne ? null : 0;
 }
 
 function toReport(
@@ -319,11 +333,11 @@ export function auditGeneration(
       readWavLinks(generation.result).length > 0
         ? generation.result
         : calls.get_result.filter((call) => call.status === "completed").at(-1)?.result;
-    return readReceipt(result) ?? "OUTPUT_MISSING";
+    return readReceipt(result, taskId) ?? "OUTPUT_MISSING";
   };
 
   return toReport(
-    { generationCalls: reportCount(facts.events, snapshot), taskId, recoverable },
+    { generationCalls: reportCount(facts, snapshot), taskId, recoverable },
     judge(),
   );
 }
@@ -350,11 +364,11 @@ export function auditFetch(facts: CodexRunFacts, taskId: string): AuditReport {
     const last = calls.get_result.at(-1);
     if (last === undefined) return "SOUND_TOOL_NOT_CALLED";
     if (last.status !== "completed") return "GENERATION_FAILED";
-    return readReceipt(last.result) ?? "OUTPUT_MISSING";
+    return readReceipt(last.result, taskId) ?? "OUTPUT_MISSING";
   };
 
   return toReport(
-    { generationCalls: reportCount(facts.events, snapshot), taskId, recoverable: true },
+    { generationCalls: reportCount(facts, snapshot), taskId, recoverable: true },
     judge(),
   );
 }

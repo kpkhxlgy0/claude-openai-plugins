@@ -127,6 +127,44 @@ test("readSoundCall finds the one result call of the recorded fetch", () => {
   assert.deepEqual(calls[1]?.arguments, { task_id: FIXTURE_TASK_ID });
 });
 
+test("readSoundCall reads a tool name with an underscore like one with a dot", () => {
+  for (const [name, kind] of [
+    ["generate_audio", "generate"],
+    ["get_audio_result", "get_result"],
+    ["extend_audio", "other"],
+    ["generate_audio_v2", "other"],
+    ["", "other"],
+  ] as const) {
+    for (const phase of ["started", "completed"] as const) {
+      const read = (tool: string): SoundCallEvent | undefined =>
+        readSoundCall(parsed(soundCall({ id: "item_1", tool, phase })));
+      const dotted = read(`sound.${name}`);
+      assert.equal(dotted?.kind, kind, name);
+      assert.deepEqual(read(`sound_${name}`), dotted, name);
+    }
+  }
+});
+
+test("readSoundCall widens neither the server nor the rest of the tool name", () => {
+  const underscored = soundCall({
+    id: "item_1",
+    tool: "sound_generate_audio",
+    phase: "started",
+    server: "node_repl",
+  });
+  assert.equal(readSoundCall(parsed(underscored)), undefined);
+  for (const tool of [
+    "generate_audio",
+    "soundgenerate_audio",
+    "sound-generate_audio",
+    "Sound_generate_audio",
+    "my_sound_generate_audio",
+  ]) {
+    const event = parsed(soundCall({ id: "item_1", tool, phase: "started" }));
+    assert.equal(readSoundCall(event), undefined, tool);
+  }
+});
+
 test("readSoundCall counts every other sound tool as other", () => {
   for (const tool of [
     "sound.extend_audio",
@@ -237,7 +275,28 @@ test("readTaskId accepts the ids the task id schema accepts", () => {
   }
 });
 
-test("readTaskId rejects anything but one whole task id text", () => {
+test("readTaskId reads every line of a text", () => {
+  const line = `Task ID: ${FIXTURE_TASK_ID}`;
+  for (const text of [
+    // How a queued generation answers.
+    `${line}\nStatus: queued`,
+    `${line}\r\nStatus: queued\r\n`,
+    `Status: queued\n\n  ${line}\t\nPoll again later.`,
+    `${line}\n${line}`,
+  ]) {
+    assert.equal(
+      readTaskId(textResult(text)),
+      FIXTURE_TASK_ID,
+      JSON.stringify(text),
+    );
+  }
+
+  const other = `Task ID: audiogen_${"1".repeat(32)}`;
+  assert.equal(readTaskId(textResult(`${line}\n${other}`)), null);
+  assert.equal(readTaskId(textResult(`${line}\nStatus: queued`, other)), null);
+});
+
+test("readTaskId rejects anything but one whole task id line", () => {
   for (const text of [
     "Task ID: audiogen_xyz",
     `Task ID: audiogen_${"0".repeat(15)}`,
@@ -246,7 +305,11 @@ test("readTaskId rejects anything but one whole task id text", () => {
     `Task ID:${FIXTURE_TASK_ID}`,
     `task id: ${FIXTURE_TASK_ID}`,
     `Task ID: ${FIXTURE_TASK_ID}.`,
-    `Task ID: ${FIXTURE_TASK_ID}\nTask ID: ${FIXTURE_TASK_ID}`,
+    // The label in the middle of a line, or cut off from its id.
+    `Queued. Task ID: ${FIXTURE_TASK_ID}`,
+    `Status: queued\nSee Task ID: ${FIXTURE_TASK_ID}\n`,
+    `Task ID: ${FIXTURE_TASK_ID} Status: queued`,
+    `Task ID:\n${FIXTURE_TASK_ID}`,
     FIXTURE_TASK_ID,
     "",
   ]) {

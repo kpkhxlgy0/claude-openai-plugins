@@ -120,6 +120,16 @@ export function buildFailureOutput(parts: {
   };
 }
 
+/** The signature parameter of a signed link, which may stand without the link. */
+const SIGNATURE = /(?:^|[?&;])sig(?:=|%3d)/i;
+
+/** Whether text without white space holds a signed link or a part of one. */
+function isLinkPart(run: string): boolean {
+  // A control character inside the link would hide it.
+  const visible = run.replace(/\p{Cc}/gu, "");
+  return /oaiusercontent/i.test(visible) || SIGNATURE.test(visible);
+}
+
 function escapeUnsafeCharacter(character: string): string {
   if (!isUnsafeTextCharacter(character)) return character;
   const hex = character.codePointAt(0)!.toString(16).toUpperCase();
@@ -141,11 +151,10 @@ export function cleanCodexMessage(
     // Before the links: an invisible character inside one would hide a part.
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .replace(/https?:\/\/\S+/gi, LINK_REPLACEMENT)
-    // Signed links may come without their scheme. One pattern for the host and
-    // what surrounds it would take quadratic time on a long run of text.
-    .replace(/\S+/g, (run) =>
-      /oaiusercontent/i.test(run) ? LINK_REPLACEMENT : run,
-    );
+    // Signed links may come without their scheme, or broken by white space. One
+    // pattern for the host and what surrounds it would take quadratic time on a
+    // long run of text.
+    .replace(/\S+/g, (run) => (isLinkPart(run) ? LINK_REPLACEMENT : run));
   const characters = [...text].slice(0, CODEX_MESSAGE_MAX_CODE_POINTS);
   if (characters.join("").trim() === "") return null;
   return characters.map(escapeUnsafeCharacter).join("");

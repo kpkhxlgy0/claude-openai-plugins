@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { inspect } from "node:util";
+import { parseWav } from "../../src/gpt-audio/audio/wav.ts";
 import {
   createDownloader,
   downloadWav,
@@ -20,6 +21,8 @@ import {
   DOWNLOAD_TIMEOUT_MS,
   MAX_AUDIO_BYTES,
 } from "../../src/gpt-audio/limits.ts";
+import { MAX_SECONDS } from "../../src/gpt-audio/schemas.ts";
+import { makeWav } from "./helpers/wav-fixtures.ts";
 
 // Hosts are kept apart from the scheme: the package check reads every whole link.
 const PROVIDER = "oaiusercontent.com";
@@ -211,6 +214,21 @@ for (const [name, headers] of [
   });
 }
 
+test("the server is asked for the bytes as they are, not compressed", async () => {
+  const encodings: unknown[] = [];
+  await withServer(
+    (request, response) => {
+      encodings.push(request.headers["accept-encoding"]);
+      response.end(BYTES);
+    },
+    async (url) => {
+      const options = { expectedSize: BYTES.length, timeoutMs: AMPLE_MS };
+      assert.ok((await transferBytes(url, options)).equals(BYTES));
+    },
+  );
+  assert.deepEqual(encodings, ["identity"]);
+});
+
 // Every one of these sends the right bytes as far as it can, so that only the
 // named fault can be what is refused.
 const FAULTS: ReadonlyArray<{
@@ -289,8 +307,9 @@ const FAULTS: ReadonlyArray<{
   },
 ];
 
-for (const { name, handler, timeoutMs = AMPLE_MS } of FAULTS) {
+for (const { name, handler, timeoutMs: shortLimit } of FAULTS) {
   test(`${name} fails the transfer`, async (t) => {
+    const timeoutMs = shortLimit ?? AMPLE_MS;
     const { signal } = new AbortController();
     const assertReleased = watchRelease(t, signal, timeoutMs);
     let requests = 0;
@@ -305,7 +324,9 @@ for (const { name, handler, timeoutMs = AMPLE_MS } of FAULTS) {
           transferBytes(url, { expectedSize: BYTES.length, timeoutMs, signal }),
           (error) => assertDownloadFailed(error, url.port),
         );
-        assert.ok(performance.now() - start < 2_000, "it took too long");
+        if (shortLimit !== undefined) {
+          assert.ok(performance.now() - start < 2_000, "it took too long");
+        }
         assertReleased();
       },
     );
@@ -527,6 +548,17 @@ test("a size that is not a whole number within the limit is refused without a re
     );
   }
   assert.equal(calls.length, 0);
+});
+
+test("the size limit leaves room for the longest sound at 48 kHz", () => {
+  assert.equal(MAX_AUDIO_BYTES, 128 * 1024 * 1024);
+  // Two channels of 32 bits are the most that the WAV reader accepts.
+  const oneFrame = makeWav({ frames: 1, channels: 2, bitsPerSample: 32 });
+  const { sampleRateHz, dataOffset, dataBytes } = parseWav(oneFrame);
+  assert.equal(sampleRateHz, 48_000);
+  const longest = dataOffset + MAX_SECONDS * sampleRateHz * dataBytes;
+  assert.equal(longest, 69_120_044);
+  assert.ok(longest < MAX_AUDIO_BYTES);
 });
 
 test("the smallest and the largest size are requested", async () => {

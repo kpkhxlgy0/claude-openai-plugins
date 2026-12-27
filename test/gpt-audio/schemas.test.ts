@@ -31,12 +31,21 @@ test("generateAudioSchema keeps a multi-line description unchanged", () => {
   assert.deepEqual(parsed, { description: "a\nb", seconds: 1 });
 });
 
-test("generateAudioSchema does not trim the description", () => {
-  const description = "  wind \n";
-  assert.equal(
-    generateAudioSchema.parse({ ...base, description }).description,
-    description,
-  );
+test("description rejects white space at either end instead of trimming it", () => {
+  for (const space of [" ", "\n", "  \n", "\u00a0", "\u2003", "\u2028", "\u3000"]) {
+    for (const description of [`${space}wind`, `wind${space}`, space]) {
+      assert.equal(
+        acceptsGenerate({ ...base, description }),
+        false,
+        JSON.stringify(description),
+      );
+    }
+    const description = `wind${space}rain`;
+    assert.equal(
+      generateAudioSchema.parse({ ...base, description }).description,
+      description,
+    );
+  }
 });
 
 test("seconds is normalized to one decimal place", () => {
@@ -113,6 +122,27 @@ test("description rejects every control character except a line feed", () => {
     );
   }
   assert.equal(acceptsGenerate({ ...base, description: "a b~c\u00a0d" }), true);
+});
+
+test("description rejects zero-width and bidirectional control characters", () => {
+  const accepts = (codePoint: number): boolean =>
+    acceptsGenerate({
+      ...base,
+      description: `a${String.fromCodePoint(codePoint)}b`,
+    });
+  for (const codePoint of [
+    0x200b, 0x2060, 0xfeff, 0x200e, 0x200f,
+    0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
+    0x2066, 0x2067, 0x2068, 0x2069,
+  ]) {
+    assert.equal(accepts(codePoint), false, `U+${codePoint.toString(16)}`);
+  }
+  // Some scripts and many emoji cannot be written without these two.
+  for (const codePoint of [0x200c, 0x200d]) {
+    assert.equal(accepts(codePoint), true, `U+${codePoint.toString(16)}`);
+  }
+  const family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}";
+  assert.equal(acceptsGenerate({ ...base, description: family }), true);
 });
 
 test("description rejects a lone surrogate", () => {

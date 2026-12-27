@@ -6,7 +6,7 @@ import {
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { AppError } from "../errors.ts";
+import { AppError, audioError } from "../errors.ts";
 import type { CodexExit } from "./audit.ts";
 import {
   isDamagedEventLine,
@@ -25,7 +25,7 @@ const MAX_QUICK_OUTPUT_BYTES = 64 * 1024;
  * How long to wait for a killed process to end, and for the output of a process
  * that has ended to do so: a process it left behind may keep the pipe open.
  */
-const END_WAIT_MS = 5_000;
+export const END_WAIT_MS = 5_000;
 
 /**
  * How long taskkill may work. It has to look up the whole tree first, which can
@@ -45,6 +45,8 @@ export interface CodexExecOptions {
   readonly onEvent?: (event: CodexEvent) => void;
   /** MAX_LINE_BYTES and MAX_TOTAL_BYTES if not given. */
   readonly limits?: OutputLimits;
+  /** END_WAIT_MS if not given. */
+  readonly endWaitMs?: number;
 }
 
 interface OutputLimits {
@@ -54,10 +56,8 @@ interface OutputLimits {
 
 export interface CodexExecResult {
   readonly events: CodexEvent[];
-  /** Code null: Codex could not be started, or a signal ended it. */
+  /** Code null: a signal ended Codex. */
   readonly exit: CodexExit;
-  /** Every line that is not blank and holds no event, damaged ones included. */
-  readonly unparsedLines: number;
   /** The lines that isDamagedEventLine recognized. */
   readonly damagedLines: number;
 }
@@ -161,7 +161,7 @@ function startCodex(
       windowsVerbatimArguments: call.verbatim,
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
-      // Its own process group, which killProcessTree relies on.
+      // Its own process group, which startTreeKill relies on.
       detached: process.platform !== "win32",
     });
   } catch {
@@ -251,11 +251,12 @@ function isRunning(child: ChildProcessWithoutNullStreams): boolean {
 /** Resolves with the exit code once the process and its output have ended. */
 function waitForEnd(
   child: ChildProcessWithoutNullStreams,
+  endWaitMs: number,
 ): Promise<number | null> {
   return new Promise((resolve) => {
     let outputWait: NodeJS.Timeout | undefined;
     child.once("exit", (code) => {
-      outputWait = setTimeout(resolve, END_WAIT_MS, code);
+      outputWait = setTimeout(resolve, endWaitMs, code);
     });
     child.once("close", (code) => {
       clearTimeout(outputWait);
@@ -265,12 +266,13 @@ function waitForEnd(
 }
 
 /**
- * Kills the process tree and waits for its end, but not longer than END_WAIT_MS.
+ * Kills the process tree and waits for its end, but not longer than `endWaitMs`.
  * A kill that takes longer goes on by itself.
  */
 async function stopTree(
   child: ChildProcessWithoutNullStreams,
   ended: Promise<unknown>,
+  endWaitMs: number,
 ): Promise<void> {
   const treeKill =
     // After its exit, the pid may already belong to another process.
@@ -284,7 +286,7 @@ async function stopTree(
     child.kill("SIGKILL");
     await ended;
   })();
-  await Promise.race([stopped, delay(END_WAIT_MS, undefined, { ref: false })]);
+  await Promise.race([stopped, delay(endWaitMs, undefined, { ref: false })]);
   treeKill.release();
 }
 
@@ -299,8 +301,9 @@ async function supervise(
   child: ChildProcessWithoutNullStreams,
   timeoutMs: number,
   earlyStop?: Promise<EarlyStop>,
+  endWaitMs: number = END_WAIT_MS,
 ): Promise<CodexExit | EarlyStop> {
-  const ended = waitForEnd(child);
+  const ended = waitForEnd(child, endWaitMs);
   let timer: NodeJS.Timeout | undefined;
   const timeUp = new Promise<CodexExit>((resolve) => {
     timer = setTimeout(() => {
@@ -314,7 +317,7 @@ async function supervise(
     ...(earlyStop === undefined ? [] : [earlyStop]),
   ]);
   clearTimeout(timer);
-  if (ending.kind !== "exited") await stopTree(child, ended);
+  if (ending.kind !== "exited") await stopTree(child, ended, endWaitMs);
 
   // Lets go of a process or a pipe that outlived all of the above.
   child.stdin.destroy();
@@ -327,7 +330,6 @@ async function supervise(
 /** Splits the event stream into lines and keeps the events. */
 class EventReader {
   readonly events: CodexEvent[] = [];
-  unparsedLines = 0;
   damagedLines = 0;
   readonly #limits: OutputLimits;
   readonly #onEvent: ((event: CodexEvent) => void) | undefined;
@@ -380,7 +382,6 @@ class EventReader {
     if (line.trim() === "") return;
     const event = parseEventLine(line);
     if (event === undefined) {
-      this.unparsedLines += 1;
       if (isDamagedEventLine(line)) this.damagedLines += 1;
       return;
     }
@@ -395,8 +396,10 @@ class EventReader {
 
 /**
  * Runs `codex exec` once and returns what it reported, however the run ended.
- * Rejects with the signal's reason when cancelled. A run that is stopped returns
- * once its process tree is gone, or after END_WAIT_MS while the kill goes on.
+ * Rejects with the signal's reason when cancelled, and with an AppError only when
+ * Codex was not started. A run that is stopped returns once the kill command, the
+ * root process and the output of the root have ended, or after `endWaitMs` while
+ * the kill goes on. What the root started may take a little longer to end.
  */
 export async function runCodexExec(
   options: CodexExecOptions,
@@ -414,7 +417,6 @@ export async function runCodexExec(
   const toResult = (exit: CodexExit): CodexExecResult => ({
     events: reader.events,
     exit,
-    unparsedLines: reader.unparsedLines,
     damagedLines: reader.damagedLines,
   });
 
@@ -424,7 +426,7 @@ export async function runCodexExec(
     workDir,
     options.env,
   );
-  if (child === undefined) return toResult({ kind: "exited", code: null });
+  if (child === undefined) throw audioError("CODEX_FAILED");
 
   let onAbort = (): void => undefined;
   const earlyStop = new Promise<EarlyStop>((resolve) => {
@@ -437,7 +439,12 @@ export async function runCodexExec(
   child.stderr.resume();
   child.stdin.end(options.prompt);
 
-  const ending = await supervise(child, options.timeoutMs, earlyStop);
+  const ending = await supervise(
+    child,
+    options.timeoutMs,
+    earlyStop,
+    options.endWaitMs,
+  );
   signal?.removeEventListener("abort", onAbort);
   reader.endLine();
   if (ending.kind === "aborted") throw signal?.reason;

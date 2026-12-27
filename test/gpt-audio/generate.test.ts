@@ -471,6 +471,66 @@ test("an exec that rejects ends the run on record", async (t) => {
   }
 });
 
+test("a Codex that cannot be spawned has generated nothing", async () => {
+  await withToolContext({}, async (tools) => {
+    const file = path.join(tools.workspace, "missing", "codex.exe");
+    const codex = {
+      ...tools.context.codex,
+      locate: async () => ({ file, prefixArgs: [], viaCmd: false }),
+    };
+    const context = { ...tools.context, codex };
+    assertFailure(await generate({ ...tools, context }), "CODEX_FAILED", NOTHING);
+    await assertNothingLeft(tools);
+    await assertRecorded(tools, "CODEX_FAILED", NOTHING);
+  });
+});
+
+/** The generation call of REQUEST, answered before the sound is ready. */
+const QUEUED = [
+  generationEvent("started"),
+  generationEvent("completed", { queued: true }),
+];
+
+test("a generation that is queued is published once a later result brings it", async () => {
+  const lines = envelope([
+    ...QUEUED,
+    resultEvent("started", "item_2"),
+    resultEvent("completed", "item_2"),
+  ]);
+  await withToolContext({ plan: { exec: { lines } } }, async (tools) => {
+    const output = await generate(tools);
+    assertSuccess(output);
+    assert.equal(output.generation_calls, 1);
+    assert.equal(output.task_id, FIXTURE_TASK_ID);
+    assert.equal(tools.downloads.length, 1);
+    assert.ok(
+      (await readFile(path.join(tools.workspace, OUTPUT_PATH))).equals(
+        makeWav({ frames: 48_000 }),
+      ),
+    );
+    await assertRecorded(tools, "ok", PUBLISHED);
+    await assertFetchable(tools);
+  });
+});
+
+test("a generation that is still queued when the time is up stays fetchable", async () => {
+  const overrides: ToolContextOverrides = {
+    plan: {
+      exec: {
+        lines: envelope(QUEUED, { completed: false }),
+        hangAfterLines: true,
+      },
+    },
+    codexTimeoutMs: 2_000,
+  };
+  await withToolContext(overrides, async (tools) => {
+    assertFailure(await generate(tools), "TIMEOUT", PAID);
+    await assertNothingLeft(tools);
+    await assertRecorded(tools, "TIMEOUT", PAID);
+    await assertFetchable(tools);
+  });
+});
+
 test("a run that breaks a rule publishes and downloads nothing", async (t) => {
   const started = generationEvent("started");
   const completed = generationEvent("completed");
@@ -528,6 +588,20 @@ test("a run that breaks a rule publishes and downloads nothing", async (t) => {
       },
       code: "UNEXPECTED_AGENT_ACTIVITY",
       knowledge: { ...PAID, recoverable: false },
+    },
+    {
+      name: "another agent and no generation call",
+      exec: {
+        lines: envelope([
+          JSON.stringify({
+            type: "item.completed",
+            item: { id: "item_0", type: "sub_agent_activity" },
+          }),
+        ]),
+      },
+      code: "UNEXPECTED_AGENT_ACTIVITY",
+      // The other agent may have made one.
+      knowledge: UNKNOWN,
     },
     {
       name: "a Sound call that nobody asked for",
@@ -1364,9 +1438,9 @@ const FETCH_PLAN: JobPlan = {
 };
 const FETCHABLE: Knowledge = { ...PAID, generation_calls: 0 };
 
-function resultEvent(phase: "started" | "completed"): string {
+function resultEvent(phase: "started" | "completed", id = "item_1"): string {
   return soundCall({
-    id: "item_1",
+    id,
     tool: "sound.get_audio_result",
     phase,
     arguments: { task_id: FIXTURE_TASK_ID },

@@ -91,6 +91,8 @@ export async function transferBytes(
   let bytes: Buffer | undefined;
   try {
     const response = await fetchImpl(url, {
+      // So that content-length describes the bytes that are counted.
+      headers: { "accept-encoding": "identity" },
       redirect: "error",
       signal: controller.signal,
     });

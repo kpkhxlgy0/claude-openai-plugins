@@ -21,7 +21,9 @@ export interface SoundCallEvent {
 }
 
 const SOUND_SERVER = "codex_apps";
-const SOUND_TOOL_PREFIX = "sound.";
+/** Recorded with a dot; the instruction sheets name the tools with an underscore. */
+const SOUND_TOOL_PREFIX = /^sound[._]/;
+const GENERATION_TOOL = "generate_audio";
 const TASK_ID_LABEL = "Task ID: ";
 
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -65,10 +67,10 @@ function readPhase(eventType: string): SoundCallEvent["phase"] {
 }
 
 function readKind(tool: string): SoundCallKind {
-  switch (tool) {
-    case "sound.generate_audio":
+  switch (tool.replace(SOUND_TOOL_PREFIX, "")) {
+    case GENERATION_TOOL:
       return "generate";
-    case "sound.get_audio_result":
+    case "get_audio_result":
       return "get_result";
     default:
       return "other";
@@ -91,7 +93,7 @@ export function readSoundCall(event: CodexEvent): SoundCallEvent | undefined {
   if (!isRecord(item)) return undefined;
   const { id, type, server, tool } = item;
   if (type !== "mcp_tool_call" || server !== SOUND_SERVER) return undefined;
-  if (typeof tool !== "string" || !tool.startsWith(SOUND_TOOL_PREFIX)) return undefined;
+  if (typeof tool !== "string" || !SOUND_TOOL_PREFIX.test(tool)) return undefined;
   return {
     itemId: typeof id === "string" && id !== "" ? id : null,
     kind: readKind(tool),
@@ -100,6 +102,22 @@ export function readSoundCall(event: CodexEvent): SoundCallEvent | undefined {
     arguments: item["arguments"],
     result: item["result"],
   };
+}
+
+/**
+ * Whether an event names the generation tool without being a call that
+ * readSoundCall recognizes: the trace of a generation in a spelling that this code
+ * does not know.
+ */
+export function isUnrecognizedGeneration(event: CodexEvent): boolean {
+  const item: unknown = event.item;
+  if (!isRecord(item)) return false;
+  const { tool } = item;
+  return (
+    typeof tool === "string" &&
+    tool.includes(GENERATION_TOOL) &&
+    readSoundCall(event) === undefined
+  );
 }
 
 /** Tool calls made by other agents may not show up as events of their own. */
@@ -117,15 +135,19 @@ export function readResultContent(
   return Array.isArray(content) ? content.filter(isRecord) : [];
 }
 
-/** Every task id a result names in a text entry of its own ("Task ID: audiogen_..."). */
+/**
+ * Every task id a result names on a line of its own ("Task ID: audiogen_..."). A
+ * queued generation has more lines in the same text entry.
+ */
 export function readTaskIds(result: unknown): ReadonlySet<string> {
   const taskIds = new Set<string>();
   for (const { type, text } of readResultContent(result)) {
     if (type !== "text" || typeof text !== "string") continue;
-    const line = text.trim();
-    if (!line.startsWith(TASK_ID_LABEL)) continue;
-    const taskId = line.slice(TASK_ID_LABEL.length);
-    if (TASK_ID_PATTERN.test(taskId)) taskIds.add(taskId);
+    for (const line of text.split("\n").map((part) => part.trim())) {
+      if (!line.startsWith(TASK_ID_LABEL)) continue;
+      const taskId = line.slice(TASK_ID_LABEL.length);
+      if (TASK_ID_PATTERN.test(taskId)) taskIds.add(taskId);
+    }
   }
   return taskIds;
 }

@@ -23875,7 +23875,7 @@ var Semaphore = class {
 var CODEX_TIMEOUT_MS = 15 * 60 * 1e3;
 var CODEX_QUICK_TIMEOUT_MS = 1e4;
 var DOWNLOAD_TIMEOUT_MS = 12e4;
-var MAX_AUDIO_BYTES = 64 * 1024 * 1024;
+var MAX_AUDIO_BYTES = 128 * 1024 * 1024;
 var MAX_PENDING_REQUESTS = 8;
 var LOW_PEAK_DBFS = -30;
 var DURATION_TOLERANCE_SECONDS = 0.05;
@@ -23893,7 +23893,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 // src/gpt-audio/codex/events.ts
 var SOUND_SERVER = "codex_apps";
-var SOUND_TOOL_PREFIX = "sound.";
+var SOUND_TOOL_PREFIX = /^sound[._]/;
+var GENERATION_TOOL = "generate_audio";
 var TASK_ID_LABEL = "Task ID: ";
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -23926,10 +23927,10 @@ function readPhase(eventType) {
   }
 }
 function readKind(tool) {
-  switch (tool) {
-    case "sound.generate_audio":
+  switch (tool.replace(SOUND_TOOL_PREFIX, "")) {
+    case GENERATION_TOOL:
       return "generate";
-    case "sound.get_audio_result":
+    case "get_audio_result":
       return "get_result";
     default:
       return "other";
@@ -23943,7 +23944,7 @@ function readSoundCall(event) {
   if (!isRecord(item)) return void 0;
   const { id, type, server, tool } = item;
   if (type !== "mcp_tool_call" || server !== SOUND_SERVER) return void 0;
-  if (typeof tool !== "string" || !tool.startsWith(SOUND_TOOL_PREFIX)) return void 0;
+  if (typeof tool !== "string" || !SOUND_TOOL_PREFIX.test(tool)) return void 0;
   return {
     itemId: typeof id === "string" && id !== "" ? id : null,
     kind: readKind(tool),
@@ -23952,6 +23953,12 @@ function readSoundCall(event) {
     arguments: item["arguments"],
     result: item["result"]
   };
+}
+function isUnrecognizedGeneration(event) {
+  const item = event.item;
+  if (!isRecord(item)) return false;
+  const { tool } = item;
+  return typeof tool === "string" && tool.includes(GENERATION_TOOL) && readSoundCall(event) === void 0;
 }
 function isAgentActivity(event) {
   const item = event.item;
@@ -23966,10 +23973,11 @@ function readTaskIds(result) {
   const taskIds = /* @__PURE__ */ new Set();
   for (const { type, text } of readResultContent(result)) {
     if (type !== "text" || typeof text !== "string") continue;
-    const line = text.trim();
-    if (!line.startsWith(TASK_ID_LABEL)) continue;
-    const taskId = line.slice(TASK_ID_LABEL.length);
-    if (TASK_ID_PATTERN.test(taskId)) taskIds.add(taskId);
+    for (const line of text.split("\n").map((part) => part.trim())) {
+      if (!line.startsWith(TASK_ID_LABEL)) continue;
+      const taskId = line.slice(TASK_ID_LABEL.length);
+      if (TASK_ID_PATTERN.test(taskId)) taskIds.add(taskId);
+    }
   }
   return taskIds;
 }
@@ -24109,7 +24117,7 @@ function startCodex(command, args, cwd, env) {
       windowsVerbatimArguments: call.verbatim,
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
-      // Its own process group, which killProcessTree relies on.
+      // Its own process group, which startTreeKill relies on.
       detached: process.platform !== "win32"
     });
   } catch {
@@ -24166,11 +24174,11 @@ function startTreeKill(pid, platform) {
 function isRunning(child) {
   return child.exitCode === null && child.signalCode === null;
 }
-function waitForEnd(child) {
+function waitForEnd(child, endWaitMs) {
   return new Promise((resolve) => {
     let outputWait;
     child.once("exit", (code) => {
-      outputWait = setTimeout(resolve, END_WAIT_MS, code);
+      outputWait = setTimeout(resolve, endWaitMs, code);
     });
     child.once("close", (code) => {
       clearTimeout(outputWait);
@@ -24178,7 +24186,7 @@ function waitForEnd(child) {
     });
   });
 }
-async function stopTree(child, ended) {
+async function stopTree(child, ended, endWaitMs) {
   const treeKill = (
     // After its exit, the pid may already belong to another process.
     child.pid !== void 0 && isRunning(child) ? startTreeKill(child.pid, process.platform) : FINISHED_KILL
@@ -24188,11 +24196,11 @@ async function stopTree(child, ended) {
     child.kill("SIGKILL");
     await ended;
   })();
-  await Promise.race([stopped, delay(END_WAIT_MS, void 0, { ref: false })]);
+  await Promise.race([stopped, delay(endWaitMs, void 0, { ref: false })]);
   treeKill.release();
 }
-async function supervise(child, timeoutMs, earlyStop) {
-  const ended = waitForEnd(child);
+async function supervise(child, timeoutMs, earlyStop, endWaitMs = END_WAIT_MS) {
+  const ended = waitForEnd(child, endWaitMs);
   let timer;
   const timeUp = new Promise((resolve) => {
     timer = setTimeout(() => {
@@ -24205,7 +24213,7 @@ async function supervise(child, timeoutMs, earlyStop) {
     ...earlyStop === void 0 ? [] : [earlyStop]
   ]);
   clearTimeout(timer);
-  if (ending.kind !== "exited") await stopTree(child, ended);
+  if (ending.kind !== "exited") await stopTree(child, ended, endWaitMs);
   child.stdin.destroy();
   child.stdout.destroy();
   child.stderr.destroy();
@@ -24214,7 +24222,6 @@ async function supervise(child, timeoutMs, earlyStop) {
 }
 var EventReader = class {
   events = [];
-  unparsedLines = 0;
   damagedLines = 0;
   #limits;
   #onEvent;
@@ -24260,7 +24267,6 @@ var EventReader = class {
     if (line.trim() === "") return;
     const event = parseEventLine(line);
     if (event === void 0) {
-      this.unparsedLines += 1;
       if (isDamagedEventLine(line)) this.damagedLines += 1;
       return;
     }
@@ -24284,7 +24290,6 @@ async function runCodexExec(options) {
   const toResult = (exit) => ({
     events: reader.events,
     exit,
-    unparsedLines: reader.unparsedLines,
     damagedLines: reader.damagedLines
   });
   const child = startCodex(
@@ -24293,7 +24298,7 @@ async function runCodexExec(options) {
     workDir,
     options.env
   );
-  if (child === void 0) return toResult({ kind: "exited", code: null });
+  if (child === void 0) throw audioError("CODEX_FAILED");
   let onAbort = () => void 0;
   const earlyStop = new Promise((resolve) => {
     onAbort = () => resolve({ kind: "aborted" });
@@ -24304,7 +24309,12 @@ async function runCodexExec(options) {
   signal?.addEventListener("abort", onAbort, { once: true });
   child.stderr.resume();
   child.stdin.end(options.prompt);
-  const ending = await supervise(child, options.timeoutMs, earlyStop);
+  const ending = await supervise(
+    child,
+    options.timeoutMs,
+    earlyStop,
+    options.endWaitMs
+  );
   signal?.removeEventListener("abort", onAbort);
   reader.endLine();
   if (ending.kind === "aborted") throw signal?.reason;
@@ -24404,6 +24414,8 @@ async function transferBytes(url2, { expectedSize, timeoutMs, signal }, fetchImp
   let bytes;
   try {
     const response = await fetchImpl(url2, {
+      // So that content-length describes the bytes that are counted.
+      headers: { "accept-encoding": "identity" },
       redirect: "error",
       signal: controller.signal
     });
@@ -33198,6 +33210,8 @@ var SECONDS_STEP_TOLERANCE = 1e-9;
 var OUTPUT_PATH_MAX = 1024;
 var WORKSPACE_ROOT_MAX = 4096;
 var FORBIDDEN_CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
+var OUTER_WHITE_SPACE = /^\s|\s$/;
+var FORBIDDEN_INVISIBLE = /[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
 var LONE_SURROGATE = new RegExp("\\p{Surrogate}", "u");
 var descriptionSchema = external_exports.string().min(1).refine((value) => [...value].length <= DESCRIPTION_MAX_CODE_POINTS, {
   error: `description must have at most ${DESCRIPTION_MAX_CODE_POINTS} characters`
@@ -33205,6 +33219,10 @@ var descriptionSchema = external_exports.string().min(1).refine((value) => [...v
   error: "description must be well-formed Unicode"
 }).refine((value) => !FORBIDDEN_CONTROL.test(value), {
   error: "description must not contain control characters other than line feeds"
+}).refine((value) => !OUTER_WHITE_SPACE.test(value), {
+  error: "description must have no white space at either end"
+}).refine((value) => !FORBIDDEN_INVISIBLE.test(value), {
+  error: "description must have no zero-width or bidirectional control characters"
 });
 function isWholeSteps(seconds) {
   const steps = seconds * STEPS_PER_SECOND;
@@ -33316,7 +33334,8 @@ function readWavLinks(result) {
     ({ type, mimeType }) => type === "resource_link" && mimeType === "audio/wav"
   );
 }
-function readReceipt(result) {
+function readReceipt(result, taskId) {
+  if ([...readTaskIds(result)].some((named) => named !== taskId)) return null;
   const [link2, ...others] = readWavLinks(result);
   if (link2 === void 0 || others.length > 0) return null;
   const { size, _meta: meta3 } = link2;
@@ -33344,8 +33363,10 @@ function asksForTaskOnly(call, taskId) {
     (args) => hasExactKeys(args, ["task_id"]) && args["task_id"] === taskId
   );
 }
-function reportCount(events, { generationCalls }) {
-  return events.length === 0 ? null : generationCalls;
+function reportCount({ events, exit, damagedLines }, { generationCalls }) {
+  if (generationCalls > 0) return generationCalls;
+  const mayHaveMissedOne = events.length === 0 || exit.kind === "output_limit" || damagedLines > 0 || events.some(isAgentActivity) || events.some(isUnrecognizedGeneration);
+  return mayHaveMissedOne ? null : 0;
 }
 function toReport(facts, verdict) {
   return typeof verdict === "string" ? { ...facts, failure: verdict, receipt: null } : { ...facts, failure: null, receipt: verdict };
@@ -33367,10 +33388,10 @@ function auditGeneration(facts, expected) {
     }
     if (taskId === null) return "OUTPUT_MISSING";
     const result = readWavLinks(generation.result).length > 0 ? generation.result : calls.get_result.filter((call) => call.status === "completed").at(-1)?.result;
-    return readReceipt(result) ?? "OUTPUT_MISSING";
+    return readReceipt(result, taskId) ?? "OUTPUT_MISSING";
   };
   return toReport(
-    { generationCalls: reportCount(facts.events, snapshot), taskId, recoverable },
+    { generationCalls: reportCount(facts, snapshot), taskId, recoverable },
     judge()
   );
 }
@@ -33387,10 +33408,10 @@ function auditFetch(facts, taskId) {
     const last = calls.get_result.at(-1);
     if (last === void 0) return "SOUND_TOOL_NOT_CALLED";
     if (last.status !== "completed") return "GENERATION_FAILED";
-    return readReceipt(last.result) ?? "OUTPUT_MISSING";
+    return readReceipt(last.result, taskId) ?? "OUTPUT_MISSING";
   };
   return toReport(
-    { generationCalls: reportCount(facts.events, snapshot), taskId, recoverable: true },
+    { generationCalls: reportCount(facts, snapshot), taskId, recoverable: true },
     judge()
   );
 }
@@ -33501,16 +33522,18 @@ function buildFailureOutput(parts) {
     codex_message: cleanCodexMessage(parts.codexMessage)
   };
 }
+var SIGNATURE = /(?:^|[?&;])sig(?:=|%3d)/i;
+function isLinkPart(run) {
+  const visible = run.replace(new RegExp("\\p{Cc}", "gu"), "");
+  return /oaiusercontent/i.test(visible) || SIGNATURE.test(visible);
+}
 function escapeUnsafeCharacter(character) {
   if (!isUnsafeTextCharacter(character)) return character;
   const hex3 = character.codePointAt(0).toString(16).toUpperCase();
   return `\\u${hex3.padStart(4, "0")}`;
 }
 function cleanCodexMessage(raw) {
-  const text = (raw ?? "").replace(new RegExp("\\p{Surrogate}", "gu"), "\uFFFD").replace(new RegExp("\\p{Default_Ignorable_Code_Point}", "gu"), "").replace(/https?:\/\/\S+/gi, LINK_REPLACEMENT).replace(
-    /\S+/g,
-    (run) => /oaiusercontent/i.test(run) ? LINK_REPLACEMENT : run
-  );
+  const text = (raw ?? "").replace(new RegExp("\\p{Surrogate}", "gu"), "\uFFFD").replace(new RegExp("\\p{Default_Ignorable_Code_Point}", "gu"), "").replace(/https?:\/\/\S+/gi, LINK_REPLACEMENT).replace(/\S+/g, (run) => isLinkPart(run) ? LINK_REPLACEMENT : run);
   const characters = [...text].slice(0, CODEX_MESSAGE_MAX_CODE_POINTS);
   if (characters.join("").trim() === "") return null;
   return characters.map(escapeUnsafeCharacter).join("");

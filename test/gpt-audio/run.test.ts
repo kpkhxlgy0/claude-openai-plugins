@@ -24,6 +24,7 @@ import type { CodexCommand } from "../../src/gpt-audio/codex/locate.ts";
 import {
   childEnvironment,
   codexExecArguments,
+  END_WAIT_MS,
   killProcessTree,
   MAX_LINE_BYTES,
   MAX_TOTAL_BYTES,
@@ -32,6 +33,7 @@ import {
   type CodexExecOptions,
   type CodexExecResult,
 } from "../../src/gpt-audio/codex/run.ts";
+import { ERROR_MESSAGES } from "../../src/gpt-audio/errors.ts";
 import {
   prepareFakeCodex,
   type FakeCodexPlan,
@@ -63,6 +65,12 @@ const HANGING = {
   spawnGrandchild: true,
 };
 
+const NOT_STARTED = {
+  name: "AppError",
+  code: "CODEX_FAILED",
+  message: `CODEX_FAILED: ${ERROR_MESSAGES.CODEX_FAILED}`,
+};
+
 const CMD_REFUSAL = {
   name: "AppError",
   code: "CONFIG_INVALID",
@@ -90,8 +98,9 @@ function killIfAlive(pid: unknown): void {
 async function assertSoon(
   condition: () => boolean,
   message: string,
+  limitMs = 5_000,
 ): Promise<void> {
-  const deadline = performance.now() + 5_000;
+  const deadline = performance.now() + limitMs;
   while (!condition()) {
     assert.ok(performance.now() < deadline, message);
     await delay(20);
@@ -213,7 +222,6 @@ test("a run sends the prompt on stdin and returns the events in order", async ()
     assert.deepEqual(toRunFacts(result), {
       events: EVENTS,
       exit: { kind: "exited", code: 0 },
-      unparsedLines: 0,
       damagedLines: 0,
     });
     assert.deepEqual(seen, EVENTS);
@@ -247,23 +255,21 @@ test("an exit code other than 0 is returned with the events", async () => {
   });
 });
 
-test("lines without an event are only counted", async () => {
+test("lines without an event are left out", async () => {
   const [first = "", ...others] = EVENT_LINES;
   const exec = { lines: [first, "not JSON", "", ...others] };
   await withFakeCodex(exec, async (fake) => {
     const result = await fake.exec();
     assert.deepEqual(result.events, EVENTS);
-    assert.equal(result.unparsedLines, 1);
     assert.equal(result.damagedLines, 0);
   });
 });
 
-test("damaged event lines are counted twice: as unparsed and as damaged", async () => {
+test("damaged event lines are counted, other lines without an event are not", async () => {
   const exec = { lines: ['{"type":"item.comp', "not JSON", ...EVENT_LINES] };
   await withFakeCodex(exec, async (fake) => {
     const result = await fake.exec();
     assert.deepEqual(result.events, EVENTS);
-    assert.equal(result.unparsedLines, 2);
     assert.equal(result.damagedLines, 1);
   });
 });
@@ -276,14 +282,13 @@ test("output that ends without a newline is read like a line", async () => {
     const result = await fake.exec({ onEvent: (event) => seen.push(event) });
     assert.deepEqual(result.events, [...EVENTS, last]);
     assert.deepEqual(seen, result.events);
-    assert.equal(result.unparsedLines, 0);
+    assert.equal(result.damagedLines, 0);
   });
 
   const cut = { lines: EVENT_LINES, unterminated: '{"type":"turn.fai' };
   await withFakeCodex(cut, async (fake) => {
     const result = await fake.exec();
     assert.deepEqual(result.events, EVENTS);
-    assert.equal(result.unparsedLines, 1);
     assert.equal(result.damagedLines, 1);
   });
 });
@@ -414,7 +419,6 @@ test("a line over the limit stops the whole process tree", async () => {
     assert.deepEqual(result, {
       events: EVENTS,
       exit: { kind: "output_limit" },
-      unparsedLines: 1,
       damagedLines: 1,
     });
     await fake.assertTreeGone();
@@ -445,33 +449,28 @@ test("output over the total limit stops the whole process tree", async () => {
     assert.deepEqual(result, {
       events: Array(whole).fill(event),
       exit: { kind: "output_limit" },
-      unparsedLines: 1,
       damagedLines: 1,
     });
     await fake.assertTreeGone();
   });
 });
 
-test("a Codex that cannot be started ends the run without an exit code", async () => {
+test("a run rejects when Codex cannot be started", async () => {
   await withFakeCodex({}, async (fake) => {
     const missing = path.join(fake.directory, "missing", "codex.exe");
-    const expected = {
-      events: [],
-      exit: { kind: "exited", code: null },
-      unparsedLines: 0,
-      damagedLines: 0,
-    };
     const command = { file: missing, prefixArgs: [], viaCmd: false };
-    assert.deepEqual(await fake.exec({ command }), expected);
+    const { signal } = new AbortController();
+    await assert.rejects(fake.exec({ command, signal }), NOT_STARTED);
+    assert.equal(getEventListeners(signal, "abort").length, 0);
 
     if (onWindows) {
       // Node throws these two instead of emitting an error event.
       for (const name of ["empty.exe", "codex.cmd"]) {
         const file = path.join(fake.directory, name);
         await writeFile(file, "");
-        assert.deepEqual(
-          await fake.exec({ command: { ...command, file } }),
-          expected,
+        await assert.rejects(
+          fake.exec({ command: { ...command, file } }),
+          NOT_STARTED,
           name,
         );
       }
@@ -638,7 +637,6 @@ test("a .cmd launcher passes the arguments and the prompt on unchanged", { skip:
     assert.deepEqual(result, {
       events: EVENTS,
       exit: { kind: "exited", code: 3 },
-      unparsedLines: 0,
       damagedLines: 0,
     });
     const record = await fake.readRecord();
@@ -669,18 +667,24 @@ const HELD_COMMAND = `
   setTimeout(() => process.exit(99), 60_000).unref();
 `;
 
-interface HeldTaskkill {
+interface ReplacedTaskkill {
   readonly process: ChildProcess;
   /** The process whose tree it is to kill. */
   readonly rootPid: number;
+  /** On the clock of performance.now(). */
+  readonly startedAt: number;
 }
 
-/** While `run` runs, every taskkill waits for the file `gate` to appear. */
-async function withHeldTaskkill(
-  gate: string,
-  run: (started: readonly HeldTaskkill[]) => Promise<void>,
+/**
+ * While `run` runs, every taskkill is replaced by this script. It receives
+ * `scriptArguments`, followed by the taskkill command and its arguments.
+ */
+async function withTaskkillReplaced(
+  script: string,
+  scriptArguments: readonly string[],
+  run: (started: readonly ReplacedTaskkill[]) => Promise<void>,
 ): Promise<void> {
-  const started: HeldTaskkill[] = [];
+  const started: ReplacedTaskkill[] = [];
   const mocked = mock.method(
     childProcess,
     "spawn",
@@ -688,13 +692,14 @@ async function withHeldTaskkill(
       if (path.basename(file).toLowerCase() !== "taskkill.exe") {
         return spawnForReal(file, args, options);
       }
-      const held = spawnForReal(
+      const startedAt = performance.now();
+      const replacement = spawnForReal(
         process.execPath,
-        ["-e", HELD_COMMAND, gate, file, ...args],
+        ["-e", script, ...scriptArguments, file, ...args],
         options,
       );
-      started.push({ process: held, rootPid: Number(args[1]) });
-      return held;
+      started.push({ process: replacement, rootPid: Number(args[1]), startedAt });
+      return replacement;
     },
   );
   syncBuiltinESMExports();
@@ -703,9 +708,61 @@ async function withHeldTaskkill(
   } finally {
     mocked.mock.restore();
     syncBuiltinESMExports();
-    for (const held of started) held.process.kill("SIGKILL");
+    for (const replacement of started) replacement.process.kill("SIGKILL");
   }
 }
+
+const taskkillSkipReason = onWindows
+  ? false
+  : "only Windows needs a command to kill a process tree";
+
+/** Prints the events, then stays alive alone. */
+const HANGING_ALONE = { lines: EVENT_LINES, hangAfterLines: true };
+
+test("a run waits for a stopped process for 5 seconds unless told otherwise", () => {
+  // The server allows itself 10 seconds to shut down.
+  assert.equal(END_WAIT_MS, 5_000);
+});
+
+test("a run does not wait longer than its limit for a kill that does not end", { skip: taskkillSkipReason }, async () => {
+  await withFakeCodex(HANGING_ALONE, async (fake) => {
+    const neverOpened = path.join(fake.directory, "gate");
+    await withTaskkillReplaced(HELD_COMMAND, [neverOpened], async (started) => {
+      const endWaitMs = 500;
+      const result = await fake.exec({ timeoutMs: 1_000, endWaitMs });
+      const returnedAt = performance.now();
+      const [taskkill, ...others] = started;
+      assert.ok(taskkill !== undefined && others.length === 0);
+      assert.deepEqual(result.exit, { kind: "timeout" });
+      assert.deepEqual(result.events, EVENTS);
+
+      assert.equal(taskkill.process.exitCode, null, "the kill has ended");
+      const waited = returnedAt - taskkill.startedAt;
+      // Timers count whole milliseconds, so one may seem to fire early.
+      assert.ok(waited >= endWaitMs - 5, `returned after ${waited} ms`);
+      assert.ok(waited < END_WAIT_MS - 1_000, `returned after ${waited} ms`);
+
+      const { pid } = await fake.readRecord();
+      assert.ok(isAlive(pid), "the root was killed before the kill had ended");
+      killIfAlive(pid);
+      await assertGone(pid);
+    });
+  });
+});
+
+test("a kill command that fails still leaves no Codex behind", { skip: taskkillSkipReason }, async () => {
+  await withFakeCodex(HANGING_ALONE, async (fake) => {
+    await withTaskkillReplaced("process.exitCode = 1", [], async (started) => {
+      const result = await fake.exec({ timeoutMs: 1_000 });
+      await fake.assertEnded();
+      const [taskkill, ...others] = started;
+      assert.ok(taskkill !== undefined && others.length === 0);
+      assert.equal(taskkill.process.exitCode, 1);
+      assert.deepEqual(result.exit, { kind: "timeout" });
+      assert.deepEqual(result.events, EVENTS);
+    });
+  });
+});
 
 test("a tree kill that takes long goes on after the run has returned", { skip: launcherSkipReason }, async () => {
   await withFakeCodex(HANGING, async (fake) => {
@@ -713,12 +770,14 @@ test("a tree kill that takes long goes on after the run has returned", { skip: l
     // without the root taskkill could not find it any more.
     const command = await placeLauncher(fake);
     const gate = path.join(fake.directory, "gate");
-    await withHeldTaskkill(gate, async (started) => {
+    await withTaskkillReplaced(HELD_COMMAND, [gate], async (started) => {
       const result = await fake.exec({ command, timeoutMs: 1_000 });
+      const returnedAt = performance.now();
       const [taskkill, ...others] = started;
       assert.ok(taskkill !== undefined && others.length === 0);
 
       // The run has returned although the tree kill has not got anywhere yet.
+      assert.ok(returnedAt - taskkill.startedAt >= END_WAIT_MS - 5);
       assert.deepEqual(result.exit, { kind: "timeout" });
       assert.deepEqual(result.events, EVENTS);
       assert.ok(isAlive(taskkill.rootPid), "the root was killed on its own");
@@ -732,6 +791,8 @@ test("a tree kill that takes long goes on after the run has returned", { skip: l
       await assertSoon(
         () => taskkill.process.exitCode !== null || taskkill.process.killed,
         "taskkill did not end",
+        // It is the real one, which is slow on a busy machine.
+        30_000,
       );
       assert.equal(taskkill.process.exitCode, 0, "taskkill was cut short");
       await assertGone(taskkill.rootPid);
@@ -749,11 +810,10 @@ test("the command processor is the one that ComSpec names, whatever its case", {
       ),
     );
     const missing = path.join(fake.directory, "missing.exe");
-    const { exit } = await fake.exec({
-      command,
-      env: { ...env, COMSPEC: missing },
-    });
-    assert.deepEqual(exit, { kind: "exited", code: null });
+    await assert.rejects(
+      fake.exec({ command, env: { ...env, COMSPEC: missing } }),
+      NOT_STARTED,
+    );
     await fake.assertNeverStarted();
   });
 });

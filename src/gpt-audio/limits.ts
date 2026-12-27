@@ -1,7 +1,7 @@
 export const CODEX_TIMEOUT_MS = 15 * 60 * 1000;
 export const CODEX_QUICK_TIMEOUT_MS = 10_000;
 export const DOWNLOAD_TIMEOUT_MS = 120_000;
-export const MAX_AUDIO_BYTES = 64 * 1024 * 1024;
+export const MAX_AUDIO_BYTES = 128 * 1024 * 1024;
 export const MAX_PENDING_REQUESTS = 8;
 export const LOW_PEAK_DBFS = -30;
 export const DURATION_TOLERANCE_SECONDS = 0.05;

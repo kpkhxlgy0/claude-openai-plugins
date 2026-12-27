@@ -31,6 +31,16 @@ export type FetchAudioResultInput = {
 // C0, DEL and C1 control characters, except a line feed.
 const FORBIDDEN_CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
 
+// Codex has to copy the description exactly, and a model may drop what it does not
+// see. By then, the generation is paid for.
+const OUTER_WHITE_SPACE = /^\s|\s$/;
+
+// Zero-width space, word joiner, byte-order mark and bidirectional controls. The
+// latter also make a text look different from what it is. U+200C and U+200D are
+// allowed: some scripts and emoji need them.
+const FORBIDDEN_INVISIBLE =
+  /[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
+
 // With the `u` flag a surrogate pair is one code point, so this finds lone
 // surrogates only: the same test as !value.isWellFormed(), which the ES2022
 // library types do not declare.
@@ -47,6 +57,13 @@ const descriptionSchema = z
   })
   .refine((value) => !FORBIDDEN_CONTROL.test(value), {
     error: "description must not contain control characters other than line feeds",
+  })
+  .refine((value) => !OUTER_WHITE_SPACE.test(value), {
+    error: "description must have no white space at either end",
+  })
+  .refine((value) => !FORBIDDEN_INVISIBLE.test(value), {
+    error:
+      "description must have no zero-width or bidirectional control characters",
   });
 
 function isWholeSteps(seconds: number): boolean {

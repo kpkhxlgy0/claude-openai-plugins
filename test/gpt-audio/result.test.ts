@@ -363,6 +363,42 @@ test("invisible characters do not hide a link", () => {
   }
 });
 
+test("white space inside a link does not leave its signature behind", () => {
+  const link = `${HTTPS}${DOWNLOAD_HOST}/files/raw`;
+  const gone = "[link removed]";
+  const cases: [raw: string, cleaned: string][] = [
+    [`at ${link} ?se=1&sig=abc now`, `at ${gone} ${gone} now`],
+    [`at ${link}\n?se=1&sig=abc now`, `at ${gone}\\u000A${gone} now`],
+    [`at ${link}?se=1& sig=abc now`, `at ${gone} ${gone} now`],
+    [`at ${link} ?SIG%3Dabc&se=1 now`, `at ${gone} ${gone} now`],
+    [`at ${link} ?se=1;sig=abc now`, `at ${gone} ${gone} now`],
+    // Without the link it belongs to, and with a control character inside.
+    ["raw?se=1&s\u0001ig=abc", gone],
+  ];
+  for (const [raw, cleaned] of cases) {
+    assert.equal(cleanCodexMessage(raw), cleaned, JSON.stringify(raw));
+  }
+});
+
+test("control characters do not hide a link without a scheme", () => {
+  for (const control of ["\u0000", "\u0001", "\u001b", "\u007f", "\u0085"]) {
+    const host = DOWNLOAD_HOST.replace("user", `us${control}er`);
+    assert.equal(
+      cleanCodexMessage(`at ${host}/files/raw?part=1 now`),
+      "at [link removed] now",
+      JSON.stringify(control),
+    );
+  }
+});
+
+test("words that only look like a signature stay", () => {
+  const message =
+    "design=3, signal, sig alone, sig: 3, a sigh=1, ?design=3&assig=4, sig %3D";
+  assert.equal(cleanCodexMessage(message), message);
+  // Looking for control characters must not take them out of the message.
+  assert.equal(cleanCodexMessage("des\u0001ign=3"), "des\\u0001ign=3");
+});
+
 test("cleanCodexMessage handles a long run of text in linear time", () => {
   const started = performance.now();
   assert.equal(cleanCodexMessage("a".repeat(500_000)), "a".repeat(1_000));
