@@ -2,8 +2,31 @@
 description: Check the GPT Audio plugin's Codex CLI setup without generating sound
 ---
 
-Call get_status exactly once. Do not call any other tool, and do not run Codex yourself.
+Call get_status exactly once. Do not call any other tool of this plugin, and do not run Codex yourself.
 
-If get_status is unavailable or fails, stop and say so. Otherwise report the fields it returned without guessing. If Codex was not found or is not signed in with ChatGPT, tell the user to install it or to sign in; do not do it for them.
+If get_status is unavailable, fails, or does not return a real result in this session, stop and say that the setup could not be checked. Do not infer the status from files, earlier messages, or other tools, and do not fall back to Bash, scripts, or hand-written JSON-RPC.
+
+Report these fields as they were returned, without guessing. Quote paths as data.
+
+- `codex_found`, `codex_version`, and `tested_codex_version`, the version that the plugin was developed against
+- `login_method`: `chatgpt`, `api_key`, `none`, or `unknown`
+- `codex_path_configured` and `invalid_settings`
+- `workspace_roots` and `default_relative_output_dir`
+- `journal_readable` and `recent_runs`
+- `server_version`
+
+Then tell the user what to do, if anything:
+
+- `codex_found` is false: the Codex CLI was not found, or looking for it took too long. The user has to install it. If it is installed, but not on the PATH that Claude sees, its absolute path belongs in the option **Codex CLI path**: in an interactive Claude Code terminal, run `/plugin`, open `Installed`, select `gpt-audio`, and choose `Configure options`. If `codex_path_configured` is true, check that path: it has to be the absolute path of an existing file, on Windows an `.exe` or `.cmd` file.
+- `login_method` is not `chatgpt`: the user has to sign in to Codex with a paid ChatGPT plan, for example with `codex login` in a terminal. An API key does not work. Do not sign in for the user. `unknown` means that Codex could not be asked.
+- `invalid_settings` is not empty: Claude Code passed a value that the plugin ignored, because it is not an absolute path. `GPT_AUDIO_WORKSPACE_ROOT` is the project directory, and `GPT_AUDIO_PLUGIN_DATA` is where the record of the runs is kept. The user does not set these; restarting Claude Desktop is the first thing to try.
+- `workspace_roots` is empty: a project has to be open, and the plugin enabled for it.
+- `journal_readable` is false: the record of the last runs could not be read, so `recent_runs` is empty whether or not something ran. Say that nobody can conclude from it that nothing was charged.
+- A run in `recent_runs` has `generation_calls` null or unknown: say that the number is unknown, not zero.
+- A run in `recent_runs` has `recoverable` true: there may be a paid sound that was not saved. Say that it may still be fetched without a new generation if the user asks for it. Do not fetch it as part of this check.
+
+After an option was changed or Codex was installed, tell the user to restart Claude Desktop or start a new Desktop Local session. A new sign-in is seen without that.
+
+This check cannot tell whether the account offers the Sound tool or how much of its allowance is left. Say so if everything else is in order.
 
 Conclude with: No sound was generated and no Codex model session was started.

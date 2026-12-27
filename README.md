@@ -9,6 +9,7 @@ This repository is a Claude Code plugin marketplace named `kpk-plugins`.
 | Plugin | What it does |
 | --- | --- |
 | [`gpt-image`](plugins/gpt-image/README.md) | Generate and edit project images with OpenAI GPT Image models through a bundled local MCP server. |
+| [`gpt-audio`](plugins/gpt-audio/README.md) | Generate sound effects, ambience, and instrumental audio into project files through the Sound tool of the local Codex CLI. |
 
 ## Install
 
@@ -22,7 +23,11 @@ claude plugin marketplace add <repository-url-or-local-path>
 claude plugin install gpt-image@kpk-plugins
 ```
 
-The plugin's README covers its requirements, configuration, tools, and costs.
+```bash
+claude plugin install gpt-audio@kpk-plugins
+```
+
+Each plugin's README covers its requirements, configuration, tools, and costs.
 
 ## Repository layout
 
@@ -32,8 +37,8 @@ The plugin's README covers its requirements, configuration, tools, and costs.
 - `test/`: tests, one directory per plugin plus `test/shared/` for the shared code and the repository itself.
 - `scripts/`: the build and package validation scripts.
 
-To build and test from source, follow [the plugin's README](plugins/gpt-image/README.md#build-and-test-from-source). Run the commands from the repository root.
+To build and test from source, follow the README of [gpt-image](plugins/gpt-image/README.md#build-and-test-from-source) or [gpt-audio](plugins/gpt-audio/README.md#build-and-test-from-source). Run the commands from the repository root.
 
 ## License
 
-MIT © 2026 KPK. See [LICENSE](LICENSE). Third-party notices ship with the plugin: [gpt-image](plugins/gpt-image/THIRD_PARTY_NOTICES.md).
+MIT © 2026 KPK. See [LICENSE](LICENSE). Third-party notices ship with each plugin: [gpt-image](plugins/gpt-image/THIRD_PARTY_NOTICES.md), [gpt-audio](plugins/gpt-audio/THIRD_PARTY_NOTICES.md).
