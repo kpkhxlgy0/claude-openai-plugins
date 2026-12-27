@@ -593,6 +593,11 @@ test("a call that is cancelled during the probe leaves nothing behind", async ()
       generate(tools, {}, { signal: controller.signal }),
       (error) => error === reason,
     );
+    // The call does not wait until the probe has removed its files.
+    await waitFor(
+      async () => (await readdir(tools.workspace)).length === 0,
+      "a file of the probe is left",
+    );
     await tools.assertCodexNotStarted();
     assert.equal(await tools.readJournal(), "");
     await assertNothingLeft(tools);

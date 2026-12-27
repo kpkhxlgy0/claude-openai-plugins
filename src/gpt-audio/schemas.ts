@@ -38,9 +38,15 @@ const OUTER_WHITE_SPACE = /^\s|\s$/;
 // braille pattern without dots.
 const LONG_BLANK = /[\s\u200c\u200d\ufe0f\u2800]{4}/u;
 
-// This is how a result names its task. If the Sound tool ever repeated the
-// description, such a line would count as a second task.
-const TASK_ID_LINE = /^\s*Task ID:/m;
+/**
+ * Whether a line looks like the one that names the task in a result. If the Sound
+ * tool ever repeated the description, such a line would count as a second task.
+ * Reads the lines as readTaskIds does: a pattern that skips the white space before
+ * the label takes quadratic time on blank lines.
+ */
+export function hasTaskIdLine(value: string): boolean {
+  return value.split("\n").some((line) => line.trim().startsWith("Task ID:"));
+}
 
 // The user approves the description as it is displayed, so nothing in it may be
 // invisible: tag characters, for one, can spell out a whole hidden sentence.
@@ -61,28 +67,40 @@ export function hasInvisibleText(value: string): boolean {
 // library types do not declare.
 const LONE_SURROGATE = /\p{Surrogate}/u;
 
+/** Ends the checks when it fails: no other rule has to cope with a text of any length. */
+function rule(error: string): { error: string; abort: true } {
+  return { error, abort: true };
+}
+
 const descriptionSchema = z
   .string()
   .min(1)
-  .refine((value) => [...value].length <= DESCRIPTION_MAX_CODE_POINTS, {
-    error: `description must have at most ${DESCRIPTION_MAX_CODE_POINTS} characters`,
-  })
-  .refine((value) => !LONE_SURROGATE.test(value), {
-    error: "description must be well-formed Unicode",
-  })
-  .refine((value) => !OUTER_WHITE_SPACE.test(value), {
-    error: "description must have no white space at either end",
-  })
-  .refine((value) => !LONG_BLANK.test(value), {
-    error: "description must have no more than three blank characters in a row",
-  })
-  .refine((value) => !hasInvisibleText(value), {
-    error:
+  .refine(
+    (value) => [...value].length <= DESCRIPTION_MAX_CODE_POINTS,
+    rule(`description must have at most ${DESCRIPTION_MAX_CODE_POINTS} characters`),
+  )
+  .refine(
+    (value) => !LONE_SURROGATE.test(value),
+    rule("description must be well-formed Unicode"),
+  )
+  .refine(
+    (value) => !OUTER_WHITE_SPACE.test(value),
+    rule("description must have no white space at either end"),
+  )
+  .refine(
+    (value) => !LONG_BLANK.test(value),
+    rule("description must have no more than three blank characters in a row"),
+  )
+  .refine(
+    (value) => !hasInvisibleText(value),
+    rule(
       "description must have no invisible or control characters other than line feeds",
-  })
-  .refine((value) => !TASK_ID_LINE.test(value), {
-    error: 'description must have no line that begins with "Task ID:"',
-  });
+    ),
+  )
+  .refine(
+    (value) => !hasTaskIdLine(value),
+    rule('description must have no line that begins with "Task ID:"'),
+  );
 
 function isWholeSteps(seconds: number): boolean {
   const steps = seconds * STEPS_PER_SECOND;

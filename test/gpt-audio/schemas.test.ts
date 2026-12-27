@@ -4,6 +4,7 @@ import {
   DESCRIPTION_MAX_CODE_POINTS,
   fetchAudioResultSchema,
   generateAudioSchema,
+  hasTaskIdLine,
   MAX_SECONDS,
   MIN_SECONDS,
   SECONDS_STEP,
@@ -227,6 +228,40 @@ test("description rejects a line that looks like the task id of a result", () =>
       accepted,
       JSON.stringify(description),
     );
+  }
+});
+
+/** Generous for a check that takes linear time, and far too short for another one. */
+function assertQuick(run: () => void): void {
+  const start = performance.now();
+  run();
+  const duration = performance.now() - start;
+  assert.ok(duration < 500, `took ${Math.round(duration)} ms`);
+}
+
+test("looking for a task id line takes linear time", () => {
+  for (const blank of ["\n", " ", "\n \u3000"]) {
+    const text = blank.repeat(200_000 / blank.length);
+    assertQuick(() => assert.equal(hasTaskIdLine(text), false));
+    assertQuick(() => assert.equal(hasTaskIdLine(`${text}Task ID: x`), true));
+  }
+});
+
+test("a description is judged by its first violation only", () => {
+  const assertOneIssue = (description: string, message: RegExp): void => {
+    const { error } = generateAudioSchema.safeParse({ ...base, description });
+    assert.equal(error?.issues.length, 1, `${error?.issues.length} issues`);
+    assert.match(error.issues[0]?.message ?? "", message);
+  };
+  // Breaks every other rule as well.
+  const bad = "\n\n\n\n\u200b\ud83d\nTask ID: x ";
+  assertOneIssue(bad.repeat(DESCRIPTION_MAX_CODE_POINTS), /at most \d+ characters/);
+  assertOneIssue(bad, /well-formed/);
+  assertOneIssue(bad.replace("\ud83d", ""), /at either end/);
+
+  // However long it is, nothing else is looked for in it.
+  for (const blanks of ["\n".repeat(200_000), "\n \u3000\u200c\u2800".repeat(200_000)]) {
+    assertQuick(() => assertOneIssue(blanks, /at most \d+ characters/));
   }
 });
 

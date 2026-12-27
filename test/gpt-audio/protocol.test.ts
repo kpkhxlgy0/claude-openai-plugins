@@ -405,7 +405,7 @@ test("the descriptions tell a model what a call costs and what it may ask for", 
       [0.1, 180, 0.1, 2000],
     );
     for (const rule of [
-      `description must have at most ${DESCRIPTION_MAX_CODE_POINTS} characters, no white space at either end, no more than three white-space characters in a row, and no invisible or control characters other than line feeds (zero-width joiners and the emoji variation selector are allowed);`,
+      `description must have at most ${DESCRIPTION_MAX_CODE_POINTS} characters, no white space at either end, no more than three blank characters in a row (white space, zero-width joiners, the emoji variation selector and U+2800 count as blank), no line that begins with Task ID:, and no other invisible or control characters apart from line feeds;`,
       `seconds must be a multiple of ${SECONDS_STEP} from ${MIN_SECONDS} to ${MAX_SECONDS};`,
       `seed, if given, must be an integer from 0 to ${MAX_SEED};`,
     ]) {
@@ -414,7 +414,7 @@ test("the descriptions tell a model what a call costs and what it may ask for", 
     for (const description of [generate, fetch]) {
       assert.match(description, /output_path.*\.wav.*workspace root.*not exist/);
       const names =
-        'no part of it may be longer than 255 characters, and on Windows none may contain < > " | ? * or end in a dot or a space;';
+        'no part of it may be longer than 255 characters (255 bytes on macOS and Linux), and on Windows none may contain < > " | ? * or end in a dot or a space;';
       assert.ok(description.includes(names));
     }
 
