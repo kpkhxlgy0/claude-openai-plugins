@@ -48,6 +48,28 @@ test("description rejects white space at either end instead of trimming it", () 
   }
 });
 
+test("description rejects more than three white-space characters in a row", () => {
+  for (const [space, accepted] of [
+    ["   ", true],
+    ["\n\n\n", true],
+    [" \n\u3000", true],
+    ["    ", false],
+    ["\n\n\n\n", false],
+    [" \n \n", false],
+    ["\u00a0\u2003\u3000 ", false],
+    ["\n".repeat(300), false],
+  ] as const) {
+    assert.equal(
+      acceptsGenerate({ ...base, description: `wind${space}rain` }),
+      accepted,
+      JSON.stringify(space),
+    );
+  }
+  // Several short runs are not a long one.
+  const description = "wind\n\n\nrain   door";
+  assert.equal(acceptsGenerate({ ...base, description }), true);
+});
+
 test("seconds is normalized to one decimal place", () => {
   const seconds = 0.30000000000000004;
   assert.notEqual(seconds, 0.3);

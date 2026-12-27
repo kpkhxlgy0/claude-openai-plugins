@@ -33,6 +33,9 @@ export type FetchAudioResultInput = {
 // see. By then, the generation is paid for.
 const OUTER_WHITE_SPACE = /^\s|\s$/;
 
+// Many blank lines or spaces can push the rest of the description out of view.
+const LONG_WHITE_SPACE = /\s{4}/;
+
 // The user approves the description as it is displayed, so nothing in it may be
 // invisible: tag characters, for one, can spell out a whole hidden sentence.
 // U+200C, U+200D and U+FE0F are allowed: some scripts and emoji need them.
@@ -63,6 +66,10 @@ const descriptionSchema = z
   })
   .refine((value) => !OUTER_WHITE_SPACE.test(value), {
     error: "description must have no white space at either end",
+  })
+  .refine((value) => !LONG_WHITE_SPACE.test(value), {
+    error:
+      "description must have no more than three white-space characters in a row",
   })
   .refine((value) => !hasInvisibleText(value), {
     error:

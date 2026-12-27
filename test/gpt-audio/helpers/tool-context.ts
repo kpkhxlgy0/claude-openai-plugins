@@ -13,7 +13,10 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { WavReceipt } from "../../../src/gpt-audio/codex/audit.ts";
 import { runCodexExec } from "../../../src/gpt-audio/codex/run.ts";
-import { publishAudio } from "../../../src/gpt-audio/files/audio-output.ts";
+import {
+  probeOutput,
+  publishAudio,
+} from "../../../src/gpt-audio/files/audio-output.ts";
 import { TESTED_CODEX_VERSION } from "../../../src/gpt-audio/limits.ts";
 import { RunJournal } from "../../../src/gpt-audio/runs/journal.ts";
 import type {
@@ -38,6 +41,20 @@ export const REQUEST = {
   seconds: 1,
   seed: 20_261_227,
 };
+
+/** Windows takes each of these for free, but no program can save a file there. */
+export const UNUSABLE_ON_WINDOWS = [
+  "sounds/what?.wav",
+  "cl*ick.wav",
+  "cl<ick.wav",
+  "cl>ick.wav",
+  "cl|ick.wav",
+  'cl"ick.wav',
+  "sounds./click.wav",
+  "sounds /click.wav",
+  `${"a".repeat(296)}.wav`,
+  `${"a".repeat(300)}/click.wav`,
+];
 
 /** One event of the generation call that REQUEST asks for, unless told otherwise. */
 export function generationEvent(
@@ -167,6 +184,7 @@ export async function makeToolContext(
     gate: new Semaphore(1, 8, "Too many audio requests are already queued"),
     journal: new RunJournal(pluginDataRoot),
     publish: publishAudio,
+    probeOutput,
     serverVersion: "0.0.0-test",
     codexTimeoutMs: 5_000,
     heartbeatMs: 60_000,

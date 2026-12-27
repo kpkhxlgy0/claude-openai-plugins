@@ -6,7 +6,7 @@ import type { CodexCommand } from "../codex/locate.ts";
 import type { CodexExecOptions, CodexExecResult } from "../codex/run.ts";
 import type { RuntimeConfig } from "../config/environment.ts";
 import type { Downloader } from "../download/download.ts";
-import type { AudioPublisher } from "../files/audio-output.ts";
+import type { AudioPublisher, OutputProbe } from "../files/audio-output.ts";
 import type { RunJournal } from "../runs/journal.ts";
 
 /** Everything the tools do with the Codex CLI. */
@@ -35,6 +35,8 @@ export interface ToolContext {
   readonly codex: CodexGateway;
   readonly download: Downloader;
   readonly publish: AudioPublisher;
+  /** Links files in the same way as `publish`. */
+  readonly probeOutput: OutputProbe;
   readonly serverVersion: string;
   readonly codexTimeoutMs: number;
   /** How often progress is reported while a call waits or Codex runs. */

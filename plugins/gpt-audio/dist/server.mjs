@@ -3228,8 +3228,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path10) {
-      let input = path10;
+    function removeDotSegments(path11) {
+      let input = path11;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3481,8 +3481,8 @@ var require_schemes = __commonJS({
         wsComponent.secure = void 0;
       }
       if (wsComponent.resourceName) {
-        const [path10, query] = wsComponent.resourceName.split("?");
-        wsComponent.path = path10 && path10 !== "/" ? path10 : void 0;
+        const [path11, query] = wsComponent.resourceName.split("?");
+        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0;
         wsComponent.query = query;
         wsComponent.resourceName = void 0;
       }
@@ -7683,10 +7683,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path10) {
-  if (!path10)
+function getElementAtPath(obj, path11) {
+  if (!path11)
     return obj;
-  return path10.reduce((acc, key) => acc?.[key], obj);
+  return path11.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8095,11 +8095,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path10, issues) {
+function prefixIssues(path11, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path10);
+    iss.path.unshift(path11);
     return iss;
   });
 }
@@ -8246,16 +8246,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path10 = []) => {
+  const processError = (error52, path11 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else {
-        const fullpath = [...path10, ...issue2.path];
+        const fullpath = [...path11, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -8282,17 +8282,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error52, path10 = []) => {
+  const processError = (error52, path11 = []) => {
     var _a3, _b;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else {
-        const fullpath = [...path10, ...issue2.path];
+        const fullpath = [...path11, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -8324,8 +8324,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path10 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path10) {
+  const path11 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path11) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -21017,13 +21017,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path10 = ref.slice(1).split("/").filter(Boolean);
-  if (path10.length === 0) {
+  const path11 = ref.slice(1).split("/").filter(Boolean);
+  if (path11.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path10[0] === defsKey) {
-    const key = path10[1];
+  if (path11[0] === defsKey) {
+    const key = path11[1];
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -23414,7 +23414,7 @@ function createSafeLogger(write) {
 import { randomBytes as randomBytes3 } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/shared/files/workspace-paths.ts
 import { lstat, realpath as realpath2 } from "node:fs/promises";
@@ -24479,6 +24479,9 @@ var downloadWav = createDownloader();
 
 // src/gpt-audio/files/audio-output.ts
 import { createHash, randomBytes as secureRandomBytes } from "node:crypto";
+import { open as open2, realpath as realpath4, unlink } from "node:fs/promises";
+import path7 from "node:path";
+import { setTimeout as delay3 } from "node:timers/promises";
 
 // src/shared/files/atomic-publish.ts
 import { randomBytes } from "node:crypto";
@@ -24868,6 +24871,13 @@ function measurePeakDbfs(bytes, info) {
 // src/gpt-audio/files/audio-output.ts
 var TEMP_PREFIX = ".gpt-audio-";
 var RANDOM_SUFFIX_BYTES = 4;
+var INVALID_INPUT_MESSAGE = "Audio tool input is invalid";
+var MAX_NAME_LENGTH = 255;
+var FORBIDDEN_ON_WINDOWS = /[<>"|?*\u0000-\u001f]|[. ]$/;
+var PROBE_NAME_BYTES = 12;
+var PROBE_ATTEMPTS = 3;
+var PROBE_REMOVE_ATTEMPTS = 4;
+var PROBE_REMOVE_RETRY_DELAY_MS = 50;
 function makeDefaultOutputPath(now = /* @__PURE__ */ new Date(), randomBytes4 = secureRandomBytes) {
   const timestamp = now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
   const suffix = randomBytes4(RANDOM_SUFFIX_BYTES).toString("hex");
@@ -24879,6 +24889,13 @@ function assertWavOutput(output) {
     [".wav"],
     "Output filename extension must be .wav"
   );
+}
+function assertCreatablePath(output, platform = process.platform) {
+  for (const name of output.relativePath.split("/")) {
+    if (name.length > MAX_NAME_LENGTH || platform === "win32" && FORBIDDEN_ON_WINDOWS.test(name)) {
+      throw new AppError2("INVALID_INPUT", INVALID_INPUT_MESSAGE);
+    }
+  }
 }
 function inspectAudio(bytes) {
   const info = parseWav(bytes);
@@ -24915,19 +24932,85 @@ function createAudioPublisher(overrides) {
   );
 }
 var publishAudio = createAudioPublisher();
+function hasCode(error51, code) {
+  return error51?.code === code;
+}
+async function removeProbeFile(file2) {
+  for (let attempt = 1; attempt <= PROBE_REMOVE_ATTEMPTS; attempt += 1) {
+    try {
+      await unlink(file2);
+      return;
+    } catch (error51) {
+      if (hasCode(error51, "ENOENT")) return;
+      if (attempt < PROBE_REMOVE_ATTEMPTS) {
+        await delay3(PROBE_REMOVE_RETRY_DELAY_MS * attempt);
+      }
+    }
+  }
+}
+function createOutputProbe(overrides) {
+  const { createPublicationLink } = resolvePublicationOperations(overrides);
+  const tryNames = async (file2, linked, rootPath) => {
+    const own = [];
+    const claim = async (name, create) => {
+      own.push(name);
+      try {
+        await create();
+      } catch (error51) {
+        if (hasCode(error51, "EEXIST")) own.pop();
+        throw error51;
+      }
+    };
+    try {
+      await claim(file2, async () => {
+        await (await open2(file2, "wx", 384)).close();
+      });
+      const actual = await realpath4(file2);
+      if (!isSamePath(actual, file2) || !isPathInsideRoot(rootPath, actual)) {
+        throw new Error("The directory leads elsewhere");
+      }
+      await claim(linked, () => createPublicationLink(file2, linked));
+      return true;
+    } catch (error51) {
+      if (hasCode(error51, "EEXIST")) return false;
+      throw error51;
+    } finally {
+      for (const name of own) await removeProbeFile(name);
+    }
+  };
+  return async ({ directory, rootPath, randomBytes: randomBytes4 }) => {
+    const newName = () => path7.join(
+      directory,
+      `${TEMP_PREFIX}${randomBytes4(PROBE_NAME_BYTES).toString("hex")}.tmp`
+    );
+    for (let attempt = 0; attempt < PROBE_ATTEMPTS; attempt += 1) {
+      const [file2, linked] = [newName(), newName()];
+      try {
+        if (await tryNames(file2, linked, rootPath)) return;
+      } catch {
+        break;
+      }
+    }
+    throw new AppError2(
+      "CONFIG_INVALID",
+      "The output location is not writable or its file system does not support hard links"
+    );
+  };
+}
+var probeOutput = createOutputProbe();
 
 // src/gpt-audio/runs/journal.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
 import {
   appendFile,
   mkdir as mkdir2,
-  open as open2,
+  open as open3,
   rename,
   rm as rm2,
   stat as stat3,
   writeFile
 } from "node:fs/promises";
-import path7 from "node:path";
+import path8 from "node:path";
 var FILE_NAME = "runs.jsonl";
 var DEFAULT_MAX_RUNS = 200;
 var MAX_RECENT = 50;
@@ -25035,7 +25118,7 @@ function isFetchable({ start, generation, end }, taskId) {
   return start.tool === "generate_audio" && generation !== void 0 && generation.calls === 1 && generation.arguments_match && generation.recoverable && generation.task_id === taskId && (end === void 0 || (end.task_id === null || end.task_id === taskId) && end.generation_calls === 1 && (end.outcome === "ok" || end.recoverable));
 }
 async function readLines(file2) {
-  const handle = await open2(file2, "r");
+  const handle = await open3(file2, "r");
   try {
     const stats = await handle.stat();
     if (!stats.isFile()) throw new Error("Not a file");
@@ -25063,7 +25146,7 @@ async function readLines(file2) {
   }
 }
 async function endsWithinLine(file2) {
-  const handle = await open2(file2, "r");
+  const handle = await open3(file2, "r");
   try {
     const { size } = await handle.stat();
     if (size === 0) return false;
@@ -25089,7 +25172,7 @@ var RunJournal = class {
   /** Tries to write, without adding anything. */
   assertWritable() {
     return this.#enqueue(async (directory) => {
-      const file2 = path7.join(directory, FILE_NAME);
+      const file2 = path8.join(directory, FILE_NAME);
       await mkdir2(directory, { recursive: true });
       await appendFile(file2, "");
       if (!(await stat3(file2)).isFile()) throw new Error("Not a file");
@@ -25185,7 +25268,7 @@ var RunJournal = class {
   }
   /** One call per record, so that lines of several processes do not mix. */
   async #append(directory, record2) {
-    const file2 = path7.join(directory, FILE_NAME);
+    const file2 = path8.join(directory, FILE_NAME);
     await mkdir2(directory, { recursive: true });
     const unfinished = await endsWithinLine(file2).catch(() => false);
     await appendFile(file2, `${unfinished ? "\n" : ""}${JSON.stringify(record2)}
@@ -25198,7 +25281,7 @@ var RunJournal = class {
   async #read() {
     try {
       if (this.#directory === void 0) throw new Error("No directory");
-      return await readLines(path7.join(this.#directory, FILE_NAME));
+      return await readLines(path8.join(this.#directory, FILE_NAME));
     } catch (error51) {
       if (error51.code === "ENOENT") {
         return { lines: [], size: 0 };
@@ -25217,9 +25300,9 @@ var RunJournal = class {
     const runs = parseRuns(lines);
     if (runs.length <= this.#maxRuns * 2) return;
     const kept = runs.slice(-this.#maxRuns).flatMap((run) => run.lines);
-    const file2 = path7.join(directory, FILE_NAME);
+    const file2 = path8.join(directory, FILE_NAME);
     const suffix = randomBytes2(8).toString("hex");
-    const temporary = path7.join(directory, `.runs-${suffix}.tmp`);
+    const temporary = path8.join(directory, `.runs-${suffix}.tmp`);
     try {
       await writeFile(temporary, `${kept.join("\n")}
 `, { flag: "wx" });
@@ -25258,6 +25341,7 @@ function createProcessToolContext(options) {
     },
     download: downloadWav,
     publish: publishAudio,
+    probeOutput,
     serverVersion,
     codexTimeoutMs: CODEX_TIMEOUT_MS,
     heartbeatMs: HEARTBEAT_MS,
@@ -25265,7 +25349,7 @@ function createProcessToolContext(options) {
     randomBytes: randomBytes3,
     // Not randomInt, whose range has to be smaller than 2^48.
     randomSeed: () => randomBytes3(6).readUIntBE(0, 6),
-    makeTempDir: () => mkdtemp(path8.join(os.tmpdir(), "gpt-audio-"))
+    makeTempDir: () => mkdtemp(path9.join(os.tmpdir(), "gpt-audio-"))
   };
 }
 
@@ -25631,8 +25715,8 @@ function getErrorMap2() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path10, errorMaps, issueData } = params;
-  const fullPath = [...path10, ...issueData.path || []];
+  const { data, path: path11, errorMaps, issueData } = params;
+  const fullPath = [...path11, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -25747,11 +25831,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path10, key) {
+  constructor(parent, value, path11, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path10;
+    this._path = path11;
     this._key = key;
   }
   get path() {
@@ -29278,11 +29362,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path10) {
-  if (path10.length === 0) {
+function getDotPath(path11) {
+  if (path11.length === 0) {
     return "object root";
   }
-  return path10.reduce((acc, seg, index) => {
+  return path11.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -33240,6 +33324,7 @@ var SECONDS_STEP_TOLERANCE = 1e-9;
 var OUTPUT_PATH_MAX = 1024;
 var WORKSPACE_ROOT_MAX = 4096;
 var OUTER_WHITE_SPACE = /^\s|\s$/;
+var LONG_WHITE_SPACE = /\s{4}/;
 var INVISIBLE = new RegExp("(?![\\u200c\\u200d\\ufe0f])\\p{Default_Ignorable_Code_Point}", "u");
 function hasInvisibleText(value) {
   return INVISIBLE.test(value) || [...value].some(
@@ -33253,6 +33338,8 @@ var descriptionSchema = external_exports.string().min(1).refine((value) => [...v
   error: "description must be well-formed Unicode"
 }).refine((value) => !OUTER_WHITE_SPACE.test(value), {
   error: "description must have no white space at either end"
+}).refine((value) => !LONG_WHITE_SPACE.test(value), {
+  error: "description must have no more than three white-space characters in a row"
 }).refine((value) => !hasInvisibleText(value), {
   error: "description must have no invisible or control characters other than line feeds"
 });
@@ -33293,7 +33380,7 @@ function addEvent(group, event) {
   group.open = event.phase !== "completed";
   return true;
 }
-function summarizeGroup({ kind, events, uses, open: open4 }) {
+function summarizeGroup({ kind, events, uses, open: open5 }) {
   const completed = events.filter((event) => event.phase === "completed").at(-1);
   const last = completed ?? events.at(-1);
   return {
@@ -33303,7 +33390,7 @@ function summarizeGroup({ kind, events, uses, open: open4 }) {
     taskIds: new Set(events.flatMap((event) => [...readTaskIds(event.result)])),
     arguments: events.map((event) => event.arguments).filter((args) => args !== void 0),
     // A use without a completed event is still running, whatever it says.
-    status: open4 ? "in_progress" : completed?.status ?? "in_progress",
+    status: open5 ? "in_progress" : completed?.status ?? "in_progress",
     result: last?.result,
     error: last?.error
   };
@@ -33531,8 +33618,8 @@ Final reply, plain text, at most 6 lines: whether the result was returned; how m
 }
 
 // src/gpt-audio/tools/job.ts
-import { lstat as lstat3, mkdir as mkdir3, open as open3, rm as rm3 } from "node:fs/promises";
-import path9 from "node:path";
+import { lstat as lstat3, mkdir as mkdir3, open as open4, rm as rm3 } from "node:fs/promises";
+import path10 from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // src/gpt-audio/tools/result.ts
@@ -33659,30 +33746,32 @@ function notify(callback) {
   } catch {
   }
 }
-async function assertParentIsUsable({
+async function findExistingParent({
   root,
   parentPath
 }) {
-  let directory = root.canonicalPath;
-  const segments = path9.relative(root.canonicalPath, parentPath).split(path9.sep);
+  let existing = root.canonicalPath;
+  const segments = path10.relative(root.canonicalPath, parentPath).split(path10.sep);
   for (const segment of segments) {
-    directory = path9.join(directory, segment);
+    const directory = path10.join(existing, segment);
     const state = await lstat3(directory).then(
       (stats) => stats.isDirectory() ? "directory" : "unusable",
       (error51) => error51.code === "ENOENT" ? "missing" : "unusable"
     );
-    if (state === "missing") return;
+    if (state === "missing") break;
     if (state === "unusable") {
       throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
         "Output parent contains an unsafe path component"
       );
     }
+    existing = directory;
   }
+  return existing;
 }
 async function readLastMessage(file2) {
   try {
-    const handle = await open3(file2, "r");
+    const handle = await open4(file2, "r");
     try {
       const buffer = Buffer.alloc(MAX_LAST_MESSAGE_BYTES);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
@@ -33756,16 +33845,24 @@ var Job = class {
     return () => clearInterval(timer);
   }
   /** The target, as long as nothing is there and a file could be. */
-  async #resolveOutput() {
+  async #resolveOutput(workspaceRoot = this.#plan.workspaceRoot) {
     const { now, paths, randomBytes: randomBytes4 } = this.#context;
     this.#outputPath ??= makeDefaultOutputPath(now(), randomBytes4);
-    const output = await paths.resolveOutput(
-      this.#outputPath,
-      this.#plan.workspaceRoot
-    );
+    const output = await paths.resolveOutput(this.#outputPath, workspaceRoot);
+    assertSafePathText(output.relativePath);
+    assertCreatablePath(output);
     assertWavOutput(output);
-    await assertParentIsUsable(output);
+    await findExistingParent(output);
     return output;
+  }
+  /** Makes sure that a file can be saved, before anything is paid for. */
+  async #probeOutput(output) {
+    const { probeOutput: probeOutput2, randomBytes: randomBytes4 } = this.#context;
+    await probeOutput2({
+      directory: await findExistingParent(output),
+      rootPath: output.root.canonicalPath,
+      randomBytes: randomBytes4
+    });
   }
   /** Takes the job's turn as soon as the gate allows it. */
   async #waitForTurn() {
@@ -33795,6 +33892,8 @@ var Job = class {
     const { version: version2, loginMethod } = await codex.inspect(command);
     if (loginMethod !== "chatgpt") throw audioError("CODEX_LOGIN_REQUIRED");
     this.#call.signal?.throwIfAborted();
+    await this.#probeOutput(output);
+    this.#call.signal?.throwIfAborted();
     const directory = await makeTempDir();
     let delivery;
     try {
@@ -33818,8 +33917,8 @@ var Job = class {
   /** Puts the start and the end of the run on record, however it ends. */
   async #runOnRecord(command, directory, output) {
     const { journal } = this.#context;
-    const workDir = path9.join(directory, "work");
-    const lastMessagePath = path9.join(directory, "last-message.txt");
+    const workDir = path10.join(directory, "work");
+    const lastMessagePath = path10.join(directory, "last-message.txt");
     await mkdir3(workDir);
     const runId = await journal.start(this.#plan.journalStart);
     const recordEnd = async (info2) => {
@@ -33948,7 +34047,7 @@ var Job = class {
     this.#observe({ kind: "download_done" });
     const audio = inspectAudio(bytes);
     this.#progress("Saving audio");
-    const target = await this.#resolveOutput();
+    const target = await this.#resolveOutput(output.root.canonicalPath);
     if (target.root.canonicalPath !== output.root.canonicalPath || target.absolutePath !== output.absolutePath) {
       throw new AppError2(
         "PATH_OUTSIDE_WORKSPACE",
@@ -34460,7 +34559,7 @@ function createAudioServer(dependencies) {
       recoverable: false
     })
   );
-  const refuseInput = () => refuse("Audio tool input is invalid");
+  const refuseInput = () => refuse(INVALID_INPUT_MESSAGE);
   const runStatus = async (input) => {
     if (!statusSchema.safeParse(input === void 0 ? {} : input).success) {
       return refuseInput();

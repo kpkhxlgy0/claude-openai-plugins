@@ -2,6 +2,7 @@ import { lstat, mkdir, open, rm } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PublishedFile } from "../../shared/files/atomic-publish.ts";
+import { assertSafePathText } from "../../shared/files/windows-paths.ts";
 import type { ResolvedOutputPath } from "../../shared/files/workspace-paths.ts";
 import {
   snapshotGeneration,
@@ -25,6 +26,7 @@ import {
   type ErrorCode,
 } from "../errors.ts";
 import {
+  assertCreatablePath,
   assertWavOutput,
   inspectAudio,
   makeDefaultOutputPath,
@@ -96,32 +98,35 @@ function notify(callback: () => unknown): void {
 }
 
 /**
- * Refuses a file where the path needs a directory. On Windows, resolveOutput takes
- * such a path for one that does not exist yet, and only publishing would fail:
- * after the generation has been paid for.
+ * Returns the deepest directory that exists on the way to the output, and refuses a
+ * file where the path needs a directory. On Windows, resolveOutput takes such a path
+ * for one that does not exist yet, and only publishing would fail: after the
+ * generation has been paid for.
  */
-async function assertParentIsUsable({
+async function findExistingParent({
   root,
   parentPath,
-}: ResolvedOutputPath): Promise<void> {
-  let directory = root.canonicalPath;
+}: ResolvedOutputPath): Promise<string> {
+  let existing = root.canonicalPath;
   const segments = path.relative(root.canonicalPath, parentPath).split(path.sep);
   for (const segment of segments) {
-    directory = path.join(directory, segment);
+    const directory = path.join(existing, segment);
     const state = await lstat(directory).then(
       (stats) => (stats.isDirectory() ? "directory" : "unusable"),
       (error: NodeJS.ErrnoException) =>
         error.code === "ENOENT" ? "missing" : "unusable",
     );
     // Publishing creates what is missing.
-    if (state === "missing") return;
+    if (state === "missing") break;
     if (state === "unusable") {
       throw new AppError(
         "PATH_OUTSIDE_WORKSPACE",
         "Output parent contains an unsafe path component",
       );
     }
+    existing = directory;
   }
+  return existing;
 }
 
 /** The beginning of the file; null if it cannot be read. */
@@ -211,16 +216,29 @@ class Job {
   }
 
   /** The target, as long as nothing is there and a file could be. */
-  async #resolveOutput(): Promise<ResolvedOutputPath> {
+  async #resolveOutput(
+    workspaceRoot = this.#plan.workspaceRoot,
+  ): Promise<ResolvedOutputPath> {
     const { now, paths, randomBytes } = this.#context;
     this.#outputPath ??= makeDefaultOutputPath(now(), randomBytes);
-    const output = await paths.resolveOutput(
-      this.#outputPath,
-      this.#plan.workspaceRoot,
-    );
+    const output = await paths.resolveOutput(this.#outputPath, workspaceRoot);
+    // The path was checked as it was requested, but a link may lead to a directory
+    // with any name, and the result will hold that name.
+    assertSafePathText(output.relativePath);
+    assertCreatablePath(output);
     assertWavOutput(output);
-    await assertParentIsUsable(output);
+    await findExistingParent(output);
     return output;
+  }
+
+  /** Makes sure that a file can be saved, before anything is paid for. */
+  async #probeOutput(output: ResolvedOutputPath): Promise<void> {
+    const { probeOutput, randomBytes } = this.#context;
+    await probeOutput({
+      directory: await findExistingParent(output),
+      rootPath: output.root.canonicalPath,
+      randomBytes,
+    });
   }
 
   /** Takes the job's turn as soon as the gate allows it. */
@@ -253,6 +271,8 @@ class Job {
     const command = await codex.locate();
     const { version, loginMethod } = await codex.inspect(command);
     if (loginMethod !== "chatgpt") throw audioError("CODEX_LOGIN_REQUIRED");
+    this.#call.signal?.throwIfAborted();
+    await this.#probeOutput(output);
     // From here on, a cancelled call would leave a record.
     this.#call.signal?.throwIfAborted();
 
@@ -457,7 +477,8 @@ class Job {
     const audio = inspectAudio(bytes);
 
     this.#progress("Saving audio");
-    const target = await this.#resolveOutput();
+    // In the same root, however many there are by now.
+    const target = await this.#resolveOutput(output.root.canonicalPath);
     if (
       target.root.canonicalPath !== output.root.canonicalPath ||
       target.absolutePath !== output.absolutePath

@@ -12,6 +12,7 @@ import path from "node:path";
 import test, { mock } from "node:test";
 import { buildFetchPrompt } from "../../src/gpt-audio/codex/prompts.ts";
 import { audioError } from "../../src/gpt-audio/errors.ts";
+import { createOutputProbe } from "../../src/gpt-audio/files/audio-output.ts";
 import { DEFAULT_RELATIVE_OUTPUT_DIR } from "../../src/gpt-audio/limits.ts";
 import type { RunSummary } from "../../src/gpt-audio/runs/journal.ts";
 import type { FetchAudioResultInput } from "../../src/gpt-audio/schemas.ts";
@@ -30,9 +31,11 @@ import {
   soundCall,
 } from "./helpers/codex-events.ts";
 import type { FakeCodexPlan } from "./helpers/fake-codex.ts";
+import { systemError, withFsMethod } from "./helpers/fs-methods.ts";
 import {
   generationEvent,
   REQUEST,
+  UNUSABLE_ON_WINDOWS,
   withToolContext,
   type TestToolContext,
   type ToolContextOverrides,
@@ -257,6 +260,61 @@ test("a target that exists is refused before Codex starts", async () => {
       );
     });
     assert.equal(await readFile(target, "utf8"), "mine");
+  });
+});
+
+test("a name that Windows cannot create is refused, and the task stays fetchable", {
+  skip: process.platform !== "win32" && "other systems can create such names",
+}, async () => {
+  await withPaidSound(async (tools) => {
+    for (const output_path of UNUSABLE_ON_WINDOWS) {
+      await assertNothingStarted(tools, async () => {
+        const output = await fetch(tools, { output_path });
+        assertFailure(output, "INVALID_INPUT", FETCHABLE);
+      });
+      assert.deepEqual(await readdir(tools.workspace), []);
+    }
+    assertSuccess(await fetch(tools));
+  });
+});
+
+test("a place where no file can be saved is noticed, and the task stays fetchable", async () => {
+  await withPaidSound(async (tools) => {
+    const assertCannotSave = async (
+      context: ToolContext = tools.context,
+    ): Promise<void> => {
+      await assertNothingStarted(tools, async () => {
+        assert.deepEqual(await fetch({ context }), {
+          isError: true,
+          code: "CONFIG_INVALID",
+          message:
+            "CONFIG_INVALID: The output location is not writable or its file system does not support hard links",
+          ...FETCHABLE,
+          codex_message: null,
+        });
+      });
+      assert.deepEqual(await readdir(tools.workspace), []);
+    };
+
+    for (const code of ["EPERM", "ENOSYS", "EXDEV"]) {
+      const probeOutput = createOutputProbe({
+        createPublicationLink: () => Promise.reject(systemError(code)),
+      });
+      await assertCannotSave({ ...tools.context, probeOutput });
+    }
+    await withFsMethod(
+      "open",
+      (open) => async (file, ...rest) => {
+        if (path.dirname(String(file)) === tools.workspace) {
+          throw systemError("EACCES");
+        }
+        return open(file, ...rest);
+      },
+      assertCannotSave,
+    );
+
+    assertSuccess(await fetch(tools, { output_path: "click.wav" }));
+    assert.deepEqual(await readdir(tools.workspace), ["click.wav"]);
   });
 });
 

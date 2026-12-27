@@ -17,6 +17,7 @@ import { z } from "zod";
 import { WorkspaceRootRegistry } from "../shared/files/workspace-roots.ts";
 import { formatUntrustedInlineData } from "../shared/untrusted-text.ts";
 import { AppError, ERROR_CODES, toErrorResult } from "./errors.ts";
+import { INVALID_INPUT_MESSAGE } from "./files/audio-output.ts";
 import { MAX_SEED } from "./limits.ts";
 import { createSafeLogger, type SafeLogger } from "./logger.ts";
 import {
@@ -468,7 +469,7 @@ export function createAudioServer(
       }),
     );
   const refuseInput = (): CallToolResult =>
-    refuse("Audio tool input is invalid");
+    refuse(INVALID_INPUT_MESSAGE);
 
   const runStatus = async (input: unknown): Promise<CallToolResult> => {
     if (!statusSchema.safeParse(input === undefined ? {} : input).success) {

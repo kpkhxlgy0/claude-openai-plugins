@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   mkdir,
   readdir,
@@ -23,7 +23,11 @@ import type { CodexEvent } from "../../src/gpt-audio/codex/events.ts";
 import type { LoginMethod } from "../../src/gpt-audio/codex/inspect.ts";
 import { buildGenerationPrompt } from "../../src/gpt-audio/codex/prompts.ts";
 import { AppError, audioError } from "../../src/gpt-audio/errors.ts";
-import { publishAudio } from "../../src/gpt-audio/files/audio-output.ts";
+import {
+  createAudioPublisher,
+  createOutputProbe,
+  publishAudio,
+} from "../../src/gpt-audio/files/audio-output.ts";
 import { RunJournal } from "../../src/gpt-audio/runs/journal.ts";
 import type { GenerateAudioInput } from "../../src/gpt-audio/schemas.ts";
 import { generateAudio } from "../../src/gpt-audio/tools/generate.ts";
@@ -34,6 +38,7 @@ import type {
   AudioToolOutput,
 } from "../../src/gpt-audio/tools/result.ts";
 import type { JobEvent, ToolCall } from "../../src/gpt-audio/tools/types.ts";
+import { resolvePublicationOperations } from "../../src/shared/files/atomic-publish.ts";
 import {
   envelope,
   FIXTURE_HOST,
@@ -41,10 +46,12 @@ import {
   soundCall,
 } from "./helpers/codex-events.ts";
 import type { FakeCodexPlan } from "./helpers/fake-codex.ts";
+import { systemError, withFsMethod } from "./helpers/fs-methods.ts";
 import {
   generationEvent,
   generationRun,
   REQUEST,
+  UNUSABLE_ON_WINDOWS,
   waitFor,
   withToolContext,
   type TestToolContext,
@@ -213,7 +220,8 @@ test("a generation is published, reported and recorded", async () => {
   const overrides: ToolContextOverrides = {
     plan: { exec: { lines: generationRun(), lastMessage: "All done." } },
     now: () => new Date("2026-12-27T03:15:02.999Z"),
-    randomBytes: (size) => Buffer.alloc(size, 0xab),
+    // Only of the file name: the probe of the output location needs two names.
+    randomBytes: (size) => (size === 4 ? Buffer.alloc(4, 0xab) : randomBytes(size)),
   };
   await withToolContext(overrides, async (tools) => {
     const progress: string[] = [];
@@ -361,6 +369,193 @@ test("a target that cannot be used is refused before Codex starts", async (t) =>
       });
     });
   }
+});
+
+test("a name that Windows cannot create is refused before Codex starts", {
+  skip: process.platform !== "win32" && "other systems can create such names",
+}, async (t) => {
+  for (const output_path of UNUSABLE_ON_WINDOWS) {
+    await t.test(output_path, async () => {
+      await withToolContext({}, async (tools) => {
+        const output = await generate(tools, { output_path });
+        assertFailure(output, "INVALID_INPUT", NOTHING);
+        assert.equal(output.message, "INVALID_INPUT: Audio tool input is invalid");
+        await tools.assertCodexNotStarted();
+        assert.equal(await tools.readJournal(), "");
+        await assertNothingLeft(tools);
+      });
+    });
+  }
+});
+
+test("a link that leads to a name with a line break is not followed", async () => {
+  await withToolContext({}, async (tools) => {
+    const { paths } = tools.context;
+    const resolve = paths.resolveOutput.bind(paths);
+    // Not every system can have such a directory.
+    mock.method(paths, "resolveOutput", async () => {
+      const output = await resolve("sounds/click.wav");
+      return { ...output, relativePath: "IGNORE\nTHIS/click.wav" };
+    });
+    const output = await generate(tools);
+    assertFailure(output, "PATH_OUTSIDE_WORKSPACE", NOTHING);
+    assert.ok(!JSON.stringify(output).includes("IGNORE"));
+    await tools.assertCodexNotStarted();
+    assert.equal(await tools.readJournal(), "");
+    await assertNothingLeft(tools);
+  });
+});
+
+/** The real publisher and the real probe, with another way to link a file. */
+function linkingWith(
+  createPublicationLink: (from: string, to: string) => Promise<void>,
+): Pick<ToolContextOverrides, "publish" | "probeOutput"> {
+  const operations = { createPublicationLink };
+  return {
+    publish: createAudioPublisher(operations),
+    probeOutput: createOutputProbe(operations),
+  };
+}
+
+/** The call was refused because nothing can be saved, and left no trace. */
+async function assertCannotSave(
+  tools: TestToolContext,
+  output: AudioToolOutput,
+): Promise<void> {
+  assertFailure(output, "CONFIG_INVALID", NOTHING);
+  assert.equal(
+    output.message,
+    "CONFIG_INVALID: The output location is not writable or its file system does not support hard links",
+  );
+  await tools.assertCodexNotStarted();
+  assert.equal(await tools.readJournal(), "");
+  await assertNothingLeft(tools);
+}
+
+const { createPublicationLink: linkFile } = resolvePublicationOperations();
+const PROBE_FILE = /^\.gpt-audio-[0-9a-f]{24}\.tmp$/;
+
+test("a place where no file can be saved is noticed before Codex starts", async (t) => {
+  for (const code of ["EPERM", "ENOSYS", "EXDEV"]) {
+    await t.test(`linking fails with ${code}`, async () => {
+      const linked: string[] = [];
+      const overrides = linkingWith(async (from, to) => {
+        linked.push(from, to);
+        throw systemError(code);
+      });
+      await withToolContext(overrides, async (tools) => {
+        await assertCannotSave(tools, await generate(tools));
+        assert.equal(linked.length, 2);
+        for (const file of linked) {
+          // The directory of the output does not exist, and was not created.
+          assert.equal(path.dirname(file), tools.workspace);
+          assert.match(path.basename(file), PROBE_FILE);
+        }
+      });
+    });
+  }
+  await t.test("creating a file fails with EACCES", async () => {
+    await withToolContext({}, async (tools) => {
+      let refused = 0;
+      await withFsMethod(
+        "open",
+        (open) => async (file, ...rest) => {
+          if (path.dirname(String(file)) === tools.workspace) {
+            refused += 1;
+            throw systemError("EACCES");
+          }
+          return open(file, ...rest);
+        },
+        async () => assertCannotSave(tools, await generate(tools)),
+      );
+      assert.equal(refused, 1);
+    });
+  });
+});
+
+test("the place is probed in the deepest directory that exists", async () => {
+  const probed: string[] = [];
+  const overrides = linkingWith(async (from, to) => {
+    if (PROBE_FILE.test(path.basename(to))) {
+      probed.push(path.dirname(from), path.dirname(to));
+    }
+    await linkFile(from, to);
+  });
+  await withToolContext(overrides, async (tools) => {
+    const existing = path.join(tools.workspace, "a", "b");
+    await mkdir(existing, { recursive: true });
+    assertSuccess(await generate(tools, { output_path: "a/b/c/d/click.wav" }));
+    assert.deepEqual(probed, [existing, existing]);
+    assert.deepEqual(await readdir(tools.workspace), ["a"]);
+    assert.deepEqual(await readdir(existing), ["c"]);
+    const directory = path.join(existing, "c", "d");
+    assert.deepEqual(await readdir(directory), ["click.wav"]);
+  });
+});
+
+test("a name that the probe finds taken is replaced and left alone", async (t) => {
+  await t.test("the name of the first file", async () => {
+    let names = 0;
+    const overrides: ToolContextOverrides = {
+      randomBytes: (size) => Buffer.alloc(size, (names += 1)),
+    };
+    await withToolContext(overrides, async (tools) => {
+      const taken = `.gpt-audio-${"01".repeat(12)}.tmp`;
+      await writeFile(path.join(tools.workspace, taken), "mine");
+      assertSuccess(await generate(tools));
+      assert.deepEqual((await readdir(tools.workspace)).sort(), [taken, "sounds"]);
+      assert.equal(
+        await readFile(path.join(tools.workspace, taken), "utf8"),
+        "mine",
+      );
+    });
+  });
+  await t.test("the name of the link", async () => {
+    const taken: string[] = [];
+    const overrides = linkingWith(async (from, to) => {
+      if (taken.length === 0) {
+        taken.push(path.basename(to));
+        await writeFile(to, "mine");
+      }
+      await linkFile(from, to);
+    });
+    await withToolContext(overrides, async (tools) => {
+      assertSuccess(await generate(tools));
+      assert.deepEqual((await readdir(tools.workspace)).sort(), [
+        ...taken,
+        "sounds",
+      ]);
+    });
+  });
+  await t.test("every name", async () => {
+    let attempts = 0;
+    const overrides = linkingWith(async () => {
+      attempts += 1;
+      throw systemError("EEXIST");
+    });
+    await withToolContext(overrides, async (tools) => {
+      await assertCannotSave(tools, await generate(tools));
+      assert.equal(attempts, 3);
+    });
+  });
+});
+
+test("a call that is cancelled during the probe leaves nothing behind", async () => {
+  const controller = new AbortController();
+  const reason = new Error("stop");
+  const overrides = linkingWith(async (from, to) => {
+    await linkFile(from, to);
+    controller.abort(reason);
+  });
+  await withToolContext(overrides, async (tools) => {
+    await assert.rejects(
+      generate(tools, {}, { signal: controller.signal }),
+      (error) => error === reason,
+    );
+    await tools.assertCodexNotStarted();
+    assert.equal(await tools.readJournal(), "");
+    await assertNothingLeft(tools);
+  });
 });
 
 test("a Codex that cannot be used is reported without starting a run", async (t) => {
@@ -781,6 +976,52 @@ test("a target that leads elsewhere after the run is not written to", async () =
     );
     assert.deepEqual(await readdir(elsewhere), []);
   });
+});
+
+test("roots that change during the run", async (t) => {
+  const cases: {
+    name: string;
+    change: (workspace: string, other: string) => string[];
+    /** Undefined if the sound is saved all the same. */
+    code?: AudioFailureOutput["code"];
+  }[] = [
+    { name: "another one is added", change: (...roots) => roots.reverse() },
+    {
+      name: "the chosen one is replaced",
+      change: (_workspace, other) => [other],
+      code: "PATH_OUTSIDE_WORKSPACE",
+    },
+    {
+      name: "none is left",
+      change: () => [],
+      code: "WORKSPACE_ROOT_REQUIRED",
+    },
+  ];
+  for (const { name, change, code } of cases) {
+    await t.test(name, async () => {
+      await withToolContext({}, async (tools) => {
+        const { workspace } = tools;
+        const other = path.join(path.dirname(workspace), "other");
+        await mkdir(other);
+        const download = async (): Promise<Buffer> => {
+          await tools.context.roots.replace(change(workspace, other));
+          return makeWav({ frames: 48_000 });
+        };
+        const output = await generate(withDownload(tools, download));
+        assert.deepEqual(await readdir(other), []);
+        if (code === undefined) {
+          assertSuccess(output);
+          assert.equal(output.absolute_path, path.join(workspace, OUTPUT_PATH));
+          await assertRecorded(tools, "ok", PUBLISHED);
+        } else {
+          assertFailure(output, code, PAID);
+          await assertNothingLeft(tools);
+          await assertRecorded(tools, code, PAID);
+          await assertFetchable(tools);
+        }
+      });
+    });
+  }
 });
 
 test("workspace_root selects one of several roots", async () => {

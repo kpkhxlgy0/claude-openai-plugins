@@ -10,7 +10,7 @@ import { locateCodex } from "./codex/locate.ts";
 import { childEnvironment, runCodexExec } from "./codex/run.ts";
 import type { RuntimeConfig } from "./config/environment.ts";
 import { downloadWav } from "./download/download.ts";
-import { publishAudio } from "./files/audio-output.ts";
+import { probeOutput, publishAudio } from "./files/audio-output.ts";
 import { CODEX_TIMEOUT_MS, MAX_PENDING_REQUESTS } from "./limits.ts";
 import { RunJournal } from "./runs/journal.ts";
 import type { ToolContext } from "./tools/types.ts";
@@ -52,6 +52,7 @@ export function createProcessToolContext(options: {
     },
     download: downloadWav,
     publish: publishAudio,
+    probeOutput,
     serverVersion,
     codexTimeoutMs: CODEX_TIMEOUT_MS,
     heartbeatMs: HEARTBEAT_MS,
